@@ -42,10 +42,11 @@
     "certainty equivalent",
     "risk premium",
     "actuarially fair insurance",
-    "diversification"
+    "diversification",
+    "state-contingent consumption"
   ],
-  "last_sent_date": "2026-12-01",
-  "last_sent_term": "Diversification",
-  "last_message_id": 338,
+  "last_sent_date": "2026-12-03",
+  "last_sent_term": "State-Contingent Consumption",
+  "last_message_id": 339,
   "completed_cycles": 0
 }
