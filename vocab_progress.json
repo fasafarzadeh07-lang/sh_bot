@@ -43,10 +43,11 @@
     "risk premium",
     "actuarially fair insurance",
     "diversification",
-    "state-contingent consumption"
+    "state-contingent consumption",
+    "risk pooling"
   ],
-  "last_sent_date": "2026-12-03",
-  "last_sent_term": "State-Contingent Consumption",
-  "last_message_id": 339,
+  "last_sent_date": "2026-12-04",
+  "last_sent_term": "Risk Pooling",
+  "last_message_id": 340,
   "completed_cycles": 0
 }
