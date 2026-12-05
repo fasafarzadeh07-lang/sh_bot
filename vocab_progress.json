@@ -44,10 +44,11 @@
     "actuarially fair insurance",
     "diversification",
     "state-contingent consumption",
-    "risk pooling"
+    "risk pooling",
+    "mean-variance utility"
   ],
-  "last_sent_date": "2026-12-04",
-  "last_sent_term": "Risk Pooling",
-  "last_message_id": 340,
+  "last_sent_date": "2026-12-05",
+  "last_sent_term": "Mean-Variance Utility",
+  "last_message_id": 341,
   "completed_cycles": 0
 }
