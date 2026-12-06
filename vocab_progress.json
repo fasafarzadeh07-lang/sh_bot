@@ -45,10 +45,11 @@
     "diversification",
     "state-contingent consumption",
     "risk pooling",
-    "mean-variance utility"
+    "mean-variance utility",
+    "counterparty risk"
   ],
-  "last_sent_date": "2026-12-05",
-  "last_sent_term": "Mean-Variance Utility",
-  "last_message_id": 341,
+  "last_sent_date": "2026-12-06",
+  "last_sent_term": "Counterparty Risk",
+  "last_message_id": 342,
   "completed_cycles": 0
 }
