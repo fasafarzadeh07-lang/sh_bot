@@ -46,10 +46,11 @@
     "state-contingent consumption",
     "risk pooling",
     "mean-variance utility",
-    "counterparty risk"
+    "counterparty risk",
+    "value at risk"
   ],
-  "last_sent_date": "2026-12-06",
-  "last_sent_term": "Counterparty Risk",
-  "last_message_id": 342,
+  "last_sent_date": "2026-12-07",
+  "last_sent_term": "Value at Risk",
+  "last_message_id": 343,
   "completed_cycles": 0
 }
