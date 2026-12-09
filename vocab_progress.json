@@ -47,10 +47,11 @@
     "risk pooling",
     "mean-variance utility",
     "counterparty risk",
-    "value at risk"
+    "value at risk",
+    "consumer surplus"
   ],
-  "last_sent_date": "2026-12-07",
-  "last_sent_term": "Value at Risk",
-  "last_message_id": 343,
+  "last_sent_date": "2026-12-09",
+  "last_sent_term": "Consumer Surplus",
+  "last_message_id": 344,
   "completed_cycles": 0
 }
