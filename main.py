@@ -754,12 +754,10 @@ def main():
 
     summary = summarize_news(articles)
 
-    snapshot = get_market_snapshot()
     company_returns = get_company_returns()
 
-    final_message = f"""{summary}
-
-{snapshot}"""
+    # Market Snapshot is now available on demand via the Telegram Worker.
+    final_message = summary
     if company_returns:
         final_message += f"\n\n{company_returns}"
 
