@@ -11,7 +11,7 @@ const LAB_QUIZZES = [
  ["A Pareto improvement makes:",["Everyone strictly better off","Someone better off without making anyone worse off","Total income equal"],1,"At least one person gains and nobody loses."],
  ["In a competitive market, a tax burden falls more heavily on:",["The less elastic side","The more elastic side","Always sellers"],0,"The less responsive side bears more of the economic incidence."]
 ];
-const LAB_MENU = [["🎮 Games","games"],["📊 Market Snapshot","snapshot"],["📈 Virtual market","market"],["💰 My wallet","wallet"],["👤 My profile","profile"],["🏆 Leaderboard","rank"],["📅 Daily challenges","daily"]];
+const LAB_MENU = [["🎮 Games","games"],["📊 Market Snapshot","snapshot"],["📰 News","news"],["📈 Virtual market","market"],["💰 My wallet","wallet"],["👤 My profile","profile"],["🏆 Leaderboard","rank"],["📅 Daily challenges","daily"]];
 const LAB_GAMES = [["🧠 Quick quiz","quiz"],["🧪 Beauty contest","beauty"],["🤝 Public goods","public"],["⚔️ Prisoner's dilemma","prison"],["🔨 Auction","auction"],["🐟 Common resources","commons"],["⚖️ Ultimatum","ultimatum"],["🤝 Trust game","trust"],["🏛️ Run a country","country"],["🔮 Forecast challenge","forecast"],["⬅️ Back to main menu","menu"]];
 const labNow=()=>Math.floor(Date.now()/1000);
 const labId=()=>crypto.randomUUID().replace(/-/g,"").slice(0,20);
@@ -145,6 +145,8 @@ async function labAction(env,msg,user,action){
  if(action==="menu"||action==="games"){await labRepairWebhook(env).catch(e=>console.error("Webhook check failed",String(e)));}
  if(action==="menu"||action==="games")return labSend(env,msg,action==="menu"?"🌐 Economy Lab\nRead. Play. Learn.":"🎮 Economy Lab • Games\nChoose a game to play.",(action==="menu"?LAB_MENU:LAB_GAMES).map(([label,key])=>[label,"lab:m:"+key]));
  if(["quiz","beauty","public","prison","country","auction","commons","ultimatum","trust","forecast"].includes(action))return labOpen(env,msg,user,action);
+ if(action==="news")return labSend(env,msg,NEWS_TITLE,newsButtons());
+ if(action.startsWith("news_"))return labNews(env,msg,action.slice(5));
  if(action==="snapshot")return labSnapshot(env,msg);
  if(action==="market")return labMarket(env,msg,user);
  if(action==="daily")return labSend(env,msg,"Daily challenges: an admin can enable automatic posts in this topic with /dailyon and disable them with /dailyoff.");
@@ -168,8 +170,8 @@ async function labHandle(update,env){
  if(parts[1]==="v"){await labVote(env,cb,parts[2],Number(parts[3]));return true;}
  if(parts[1]==="m"){
  await labApi(env,"answerCallbackQuery",{callback_query_id:cb.id}).catch(e=>console.error("Callback acknowledgement failed",String(e)));
- try{if(["menu","games"].includes(parts[2])){
- const main=parts[2]==="menu",text=main?"🌐 Economy Lab\nRead. Play. Learn.":"🎮 Economy Lab • Games\nChoose a game to play.",entries=(main?LAB_MENU:LAB_GAMES).map(([label,key])=>[label,"lab:m:"+key]);
+ try{if(["menu","games","news"].includes(parts[2])){
+ const main=parts[2]==="menu",isNews=parts[2]==="news",text=isNews?NEWS_TITLE:main?"🌐 Economy Lab\nRead. Play. Learn.":"🎮 Economy Lab • Games\nChoose a game to play.",entries=isNews?newsButtons():(main?LAB_MENU:LAB_GAMES).map(([label,key])=>[label,"lab:m:"+key]);
  try{await labApi(env,"editMessageText",{chat_id:cb.message.chat.id,message_id:cb.message.message_id,text,reply_markup:labButtons(entries)});}catch(e){if(!String(e).includes("message is not modified"))await labSend(env,cb.message,text,entries);}
  }else await labAction(env,cb.message,cb.from,parts[2]);
  }catch(e){console.error("Lab menu action failed",String(e));await labSend(env,cb.message,"⚠️ This action failed. Please try /menu again.").catch(()=>{});}return true;}
@@ -178,7 +180,7 @@ async function labHandle(update,env){
  const m=update.message;if(!m?.text||m.from?.is_bot||!m.from)return false;
  const daily=m.text.trim().match(/^\/(dailyon|dailyoff)(?:@[\w_]+)?$/i);
  if(daily){const member=await labApi(env,"getChatMember",{chat_id:m.chat.id,user_id:m.from.id});if(!["administrator","creator"].includes(member.status)){await labSend(env,m,"Only group admins can change the schedule.");return true;}await labRun(env,"INSERT INTO settings(chat,thread,enabled) VALUES(?,?,?) ON CONFLICT(chat) DO UPDATE SET thread=excluded.thread,enabled=excluded.enabled",String(m.chat.id),m.message_thread_id??null,daily[1].toLowerCase()==="dailyon"?1:0);await labSend(env,m,"Daily challenge setting saved. Posts at approximately 12:00 UTC.");return true;}
- const match=m.text.trim().match(/^\/(menu|econ|game|games|quiz|experiment|country|wallet|leaderboard|profile|snapshot|market|auction|commons|trust|ultimatum|forecast|daily)(?:@[\w_]+)?$/i);
+ const match=m.text.trim().match(/^\/(menu|econ|game|games|quiz|experiment|country|wallet|leaderboard|profile|news|snapshot|market|auction|commons|trust|ultimatum|forecast|daily)(?:@[\w_]+)?$/i);
  if(!match)return false;
  const map={econ:"menu",game:"games",experiment:"beauty",leaderboard:"rank"};
  const cmd=match[1].toLowerCase();await labAction(env,m,m.from,map[cmd]||cmd);return true;
@@ -277,4 +279,67 @@ async function labSnapshot(env,msg){
  const text=["📊 Market Snapshot","","📊 Key Market Prices",...quotes.slice(0,8),"","🇺🇸 US Treasury Yields",...yields,"","💱 Currency Pairs",...quotes.slice(8),"","Yahoo Finance • US Treasury","Latest available daily observations; prices may be delayed or reflect an unfinished trading session."].join("\n");
  if(quotes.some(x=>!x.endsWith("unavailable"))||yields.length>1){try{await caches.default.put(key,new Response(text,{headers:{"Cache-Control":"public, max-age=60"}}));}catch{}}
  return labSend(env,msg,text);
+}
+
+const NEWS_FEEDS=["https://feeds.marketwatch.com/marketwatch/topstories/","https://www.coindesk.com/arc/outboundfeeds/rss/","https://www.investing.com/rss/news.rss","https://www.investing.com/rss/news_25.rss","https://feeds.reuters.com/reuters/businessNews","https://feeds.reuters.com/reuters/globalmarketsNews","https://finance.yahoo.com/news/rssindex","https://feeds.finance.yahoo.com/rss/2.0/headline","https://www.ft.com/world?format=rss","https://www.ft.com/markets?format=rss","https://www.ft.com/global-economy?format=rss","https://news.google.com/rss/search?q=site:bloomberg.com+markets","https://news.google.com/rss/search?q=site:bloomberg.com+economy","https://wsj.com/xml/rss/3_7014.xml","https://wsj.com/xml/rss/3_7031.xml","https://news.google.com/rss/search?q=site:wsj.com+markets","https://news.google.com/rss/search?q=site:morningstar.com+stocks","https://news.google.com/rss/search?q=site:morningstar.com+fund","https://news.google.com/rss/search?q=site:barrons.com+markets","https://news.google.com/rss/search?q=site:economist.com+economy","https://www.forexfactory.com/news-feed"];
+
+const NEWS_TITLE="📰 Economic News\nChoose a category to see recent stories and source links.";
+const NEWS_CATS={
+ macro:["🌍 Macroeconomy",/\b(inflation|cpi|ppi|gdp|econom(?:y|ic|ies)|recession|employment|unemployment|payrolls|pmi|retail sales|fiscal|budget|productivity|consumer confidence|growth|trade deficit)\b/i],
+ banks:["🏦 Central Banks & Interest Rates",/\b(fed|federal reserve|ecb|central bank|bank of england|bank of japan|rate cut|rate hike|interest rates?|monetary policy|powell|lagarde|fomc|boj|boe)\b/i],
+ markets:["📈 Financial Markets",/\b(stocks?|equities|shares|s&p|nasdaq|dow|markets?|bonds?|treasur(?:y|ies)|yields?|etfs?|forex|dollar|wall street|funds?|index|indices|investors?)\b/i],
+ crypto:["₿ Crypto & Digital Assets",/\b(crypto\w*|bitcoin|ethereum|ether|stablecoins?|blockchain|digital assets?|tokenization|solana|xrp)\b/i],
+ energy:["🛢️ Energy & Commodities",/\b(oil|brent|crude|opec|natural gas|energy|gold|silver|copper|commodit\w*|wheat|metals?|lng|petroleum)\b/i],
+ corporate:["🤖 Corporate & Global Industry",/\b(earnings|corporate|companies|company|industry|industrial|mergers?|acquisition|ipo|semiconductors?|chipmakers?|nvidia|apple|tesla|microsoft|amazon|alphabet|meta|revenue|profits?|manufactur\w*|layoffs?|ceo)\b/i],
+ geo:["⚠️ Geopolitics",/\b(tariffs?|sanctions?|trade war|trade deal|export controls?|supply chain|shipping|geopolitic\w*|war|conflict|ceasefire)\b/i]
+};
+function newsButtons(){return [...Object.entries(NEWS_CATS).map(([key,[label]])=>[label,"lab:m:news_"+key]),["⬅️ Back to main menu","lab:m:menu"]];}
+function newsDecode(s){return String(s||"").replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g,"$1").replace(/&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos|nbsp);/gi,(m,x)=>{const k=x.toLowerCase();if(k[0]==="#"){const n=k[1]==="x"?parseInt(k.slice(2),16):parseInt(k.slice(1),10);return n>=0&&n<=0x10ffff?String.fromCodePoint(n):"";}return {amp:"&",lt:"<",gt:">",quot:'"',apos:"'",nbsp:" "}[k]||m;});}
+function newsClean(s){return newsDecode(s).replace(/<[^>]*>/g," ").replace(/\s+/g," ").trim();}
+function newsTag(xml,tag){const m=xml.match(new RegExp("<"+tag+"(?:\\s[^>]*)?>([\\s\\S]*?)<\\/"+tag+">","i"));return m?m[1]:"";}
+function newsParse(xml,feed){
+ const items=xml.match(/<item(?:\s[^>]*)?>[\s\S]*?<\/item>/gi)||xml.match(/<entry(?:\s[^>]*)?>[\s\S]*?<\/entry>/gi)||[];
+ const now=Date.now(),out=[];
+ for(const item of items.slice(0,25)){
+ const title=newsClean(newsTag(item,"title")),summary=newsClean(newsTag(item,"description")||newsTag(item,"summary")).slice(0,350);
+ let link=newsDecode(newsTag(item,"link")).trim();if(!link){const m=item.match(/<link\b[^>]*\bhref=["']([^"']+)["']/i);link=newsDecode(m?.[1]||"");}
+ const time=Date.parse(newsClean(newsTag(item,"pubDate")||newsTag(item,"published")||newsTag(item,"updated")||newsTag(item,"dc:date")));
+ if(!title||!Number.isFinite(time)||time>now+600000||now-time>48*3600000)continue;
+ let u;try{u=new URL(link);}catch{continue;}if(!["http:","https:"].includes(u.protocol))continue;
+ const google=u.hostname==="news.google.com";
+ const source=google?(newsClean(newsTag(item,"source"))||"Google News"):u.hostname.replace(/^www\./,"");
+ out.push({title,summary,link:u.href,time,source,google,feed});
+ }
+ return out;
+}
+async function newsFeed(url){
+ try{const r=await fetch(url,{headers:{"User-Agent":"Mozilla/5.0","Accept":"application/rss+xml, application/atom+xml, application/xml, text/xml"},signal:AbortSignal.timeout(5500)});if(!r.ok)return [];return newsParse((await r.text()).slice(0,2000000),url);}
+ catch(e){console.warn("News feed unavailable",new URL(url).hostname);return [];}
+}
+async function newsCollect(){
+ const key=new Request("https://economy-lab.invalid/cache/news-rss-v1");try{const cached=await caches.default.match(key);if(cached)return await cached.json();}catch{}
+ // Limit concurrent outgoing connections; stop after the existing feed list.
+ const all=[];for(let i=0;i<NEWS_FEEDS.length;i+=6)all.push(...(await Promise.all(NEWS_FEEDS.slice(i,i+6).map(newsFeed))).flat());
+ all.sort((a,b)=>b.time-a.time||Number(a.google)-Number(b.google));const seen=new Set(),items=[];
+ for(const x of all){const k=x.title.toLowerCase().replace(/[^a-z0-9]+/g,"").slice(0,180);if(!k||seen.has(k))continue;seen.add(k);items.push(x);}
+ if(items.length)try{await caches.default.put(key,new Response(JSON.stringify(items),{headers:{"Content-Type":"application/json","Cache-Control":"public, max-age=300"}}));}catch{}
+ return items;
+}
+async function labNews(env,msg,category){
+ const config=NEWS_CATS[category];if(!config)return;
+ const [label,pattern]=config;
+ const waiting=await labSend(env,msg,"🔎 Fetching "+label+" news…");
+ const all=await newsCollect(),now=Date.now();
+ const matched=all.filter(x=>pattern.test(x.title+" "+x.summary)).filter(x=>category!=="geo"||/\b(econom\w*|trade|tariff|sanction|oil|energy|market|export|import|shipping|supply|price|invest)\b/i.test(x.title+" "+x.summary));
+ const fresh=matched.filter(x=>now-x.time<=24*3600000);
+ const selected=(fresh.length>=3?fresh:matched).slice(0,5);
+ let text=label+"\nLatest published stories • "+(fresh.length>=3?"past 24 hours":"up to 48 hours")+"\n";
+ if(!selected.length)text+="\nNo matching, date-verified stories were available from the feeds right now. Try another category.";
+ else for(const [i,x] of selected.entries()){
+ const stamp=new Date(x.time).toISOString().slice(0,16).replace("T"," ")+" UTC";
+ text+="\n"+(i+1)+". "+x.title.slice(0,240)+"\n"+x.source+" • "+stamp+"\n"+(x.google?"Google News link: ":"")+x.link+"\n";
+ }
+ const entries=[["🔄 Refresh","lab:m:news_"+category],["⬅️ News categories","lab:m:news"],["🏠 Main menu","lab:m:menu"]];
+ const payload={chat_id:msg.chat.id,message_id:waiting.message_id,text:text.slice(0,3900),reply_markup:labButtons(entries),link_preview_options:{is_disabled:true}};
+ try{await labApi(env,"editMessageText",payload);}catch(e){await labSend(env,msg,text.slice(0,3900),entries);}
 }
