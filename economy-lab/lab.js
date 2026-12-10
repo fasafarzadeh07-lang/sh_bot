@@ -142,6 +142,7 @@ async function labClose(env){
 }
 async function labAction(env,msg,user,action){
  const chat=String(msg.chat.id),uid=String(user.id);
+ if(action==="menu"||action==="games"){await labRepairWebhook(env).catch(e=>console.error("Webhook check failed",String(e)));}
  if(action==="menu"||action==="games")return labSend(env,msg,action==="menu"?"🌐 Economy Lab\nRead. Play. Learn.":"🎮 Economy Lab • Games\nChoose a game to play.",(action==="menu"?LAB_MENU:LAB_GAMES).map(([label,key])=>[label,"lab:m:"+key]));
  if(["quiz","beauty","public","prison","country","auction","commons","ultimatum","trust","forecast"].includes(action))return labOpen(env,msg,user,action);
  if(action==="market")return labMarket(env,msg,user);
@@ -164,7 +165,13 @@ async function labHandle(update,env){
  const parts=cb.data.split(":");
  if(parts[1]==="t"){await labTrade(env,cb,parts[2],parts[3]);return true;}
  if(parts[1]==="v"){await labVote(env,cb,parts[2],Number(parts[3]));return true;}
- if(parts[1]==="m"){await labApi(env,"answerCallbackQuery",{callback_query_id:cb.id});if(["menu","games"].includes(parts[2])){const main=parts[2]==="menu";await labApi(env,"editMessageText",{chat_id:cb.message.chat.id,message_id:cb.message.message_id,text:main?"🌐 Economy Lab\nRead. Play. Learn.":"🎮 Economy Lab • Games\nChoose a game to play.",reply_markup:labButtons((main?LAB_MENU:LAB_GAMES).map(([label,key])=>[label,"lab:m:"+key]))});}else await labAction(env,cb.message,cb.from,parts[2]);return true;}
+ if(parts[1]==="m"){
+ await labApi(env,"answerCallbackQuery",{callback_query_id:cb.id}).catch(e=>console.error("Callback acknowledgement failed",String(e)));
+ try{if(["menu","games"].includes(parts[2])){
+ const main=parts[2]==="menu",text=main?"🌐 Economy Lab\nRead. Play. Learn.":"🎮 Economy Lab • Games\nChoose a game to play.",entries=(main?LAB_MENU:LAB_GAMES).map(([label,key])=>[label,"lab:m:"+key]);
+ try{await labApi(env,"editMessageText",{chat_id:cb.message.chat.id,message_id:cb.message.message_id,text,reply_markup:labButtons(entries)});}catch(e){if(!String(e).includes("message is not modified"))await labSend(env,cb.message,text,entries);}
+ }else await labAction(env,cb.message,cb.from,parts[2]);
+ }catch(e){console.error("Lab menu action failed",String(e));await labSend(env,cb.message,"⚠️ This action failed. Please try /menu again.").catch(()=>{});}return true;}
  return false;
  }
  const m=update.message;if(!m?.text||m.from?.is_bot||!m.from)return false;
@@ -190,9 +197,23 @@ async function labTrade(env,cb,side,asset){
  try{const price=labPrice(asset);const r=await labRun(env,"INSERT OR IGNORE INTO lab_trades(id,chat,uid,asset,side,price,created) VALUES(?,?,?,?,?,?,?)",cb.id,chat,uid,asset,side,price,labNow());await labApi(env,"answerCallbackQuery",{callback_query_id:cb.id,text:r.meta.changes?"Trade completed at $"+price:"Already processed.",show_alert:true});}catch(e){await labApi(env,"answerCallbackQuery",{callback_query_id:cb.id,text:"Trade unavailable: check cash or holdings.",show_alert:true});}
 }
 async function labTick(env){
+ await labRepairWebhook(env).catch(e=>console.error('Webhook check failed',String(e)));
  await labClose(env);
  const now=new Date();if(now.getUTCHours()!==12)return;
  const day=now.toISOString().slice(0,10),settings=await labAll(env,"SELECT * FROM settings WHERE enabled=1");
  const kinds=["beauty","public","prison","auction","commons","ultimatum","trust","country"],kind=kinds[Math.floor(Date.now()/86400000)%kinds.length];
  for(const x of settings){const r=await labRun(env,"INSERT OR IGNORE INTO lab_daily(chat,day) VALUES(?,?)",x.chat,day);if(r.meta.changes)try{await labOpen(env,{chat:{id:x.chat},message_thread_id:x.thread},{id:0},kind);}catch(e){console.error("Daily challenge failed",String(e));}}
+}
+
+async function labRepairWebhook(env){
+ const info=await labApi(env,"getWebhookInfo",{});
+ if(!info.url||info.has_custom_certificate)return;
+ const updates=info.allowed_updates;
+ // An omitted or empty list uses Telegram's default, which includes callback_query.
+ if(!Array.isArray(updates)||!updates.length||updates.includes("callback_query"))return;
+ const payload={url:info.url,allowed_updates:[...new Set([...updates,"message","callback_query"])],drop_pending_updates:false};
+ if(info.max_connections)payload.max_connections=info.max_connections;
+ if(env.TELEGRAM_WEBHOOK_SECRET)payload.secret_token=env.TELEGRAM_WEBHOOK_SECRET;
+ await labApi(env,"setWebhook",payload);
+ console.log("Webhook callback_query delivery enabled");
 }
