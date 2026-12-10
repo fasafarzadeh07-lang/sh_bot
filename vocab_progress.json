@@ -48,10 +48,11 @@
     "mean-variance utility",
     "counterparty risk",
     "value at risk",
-    "consumer surplus"
+    "consumer surplus",
+    "compensating variation"
   ],
-  "last_sent_date": "2026-12-09",
-  "last_sent_term": "Consumer Surplus",
-  "last_message_id": 344,
+  "last_sent_date": "2026-12-10",
+  "last_sent_term": "Compensating Variation",
+  "last_message_id": 345,
   "completed_cycles": 0
 }
