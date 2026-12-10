@@ -11,7 +11,8 @@ const LAB_QUIZZES = [
  ["A Pareto improvement makes:",["Everyone strictly better off","Someone better off without making anyone worse off","Total income equal"],1,"At least one person gains and nobody loses."],
  ["In a competitive market, a tax burden falls more heavily on:",["The less elastic side","The more elastic side","Always sellers"],0,"The less responsive side bears more of the economic incidence."]
 ];
-const LAB_MENU = [["🧠 Quick quiz","quiz"],["🧪 Beauty contest","beauty"],["🤝 Public goods","public"],["⚔️ Prisoner's dilemma","prison"],["🏛️ Run a country","country"],["💰 My wallet","wallet"],["🏆 Leaderboard","rank"],["👤 My profile","profile"],["🔨 Auction","auction"],["🐟 Common resources","commons"],["⚖️ Ultimatum","ultimatum"],["🤝 Trust game","trust"],["📈 Virtual market","market"],["🔮 Forecast challenge","forecast"],["📅 Daily challenges","daily"]];
+const LAB_MENU = [["🎮 Games","games"],["📈 Virtual market","market"],["💰 My wallet","wallet"],["👤 My profile","profile"],["🏆 Leaderboard","rank"],["📅 Daily challenges","daily"]];
+const LAB_GAMES = [["🧠 Quick quiz","quiz"],["🧪 Beauty contest","beauty"],["🤝 Public goods","public"],["⚔️ Prisoner's dilemma","prison"],["🔨 Auction","auction"],["🐟 Common resources","commons"],["⚖️ Ultimatum","ultimatum"],["🤝 Trust game","trust"],["🏛️ Run a country","country"],["🔮 Forecast challenge","forecast"],["⬅️ Back to main menu","menu"]];
 const labNow=()=>Math.floor(Date.now()/1000);
 const labId=()=>crypto.randomUUID().replace(/-/g,"").slice(0,20);
 function labButtons(entries){return {inline_keyboard:entries.map(([text,callback_data])=>[{text,callback_data}])};}
@@ -141,7 +142,7 @@ async function labClose(env){
 }
 async function labAction(env,msg,user,action){
  const chat=String(msg.chat.id),uid=String(user.id);
- if(action==="menu")return labSend(env,msg,"🌐 Economy Lab\nRead. Play. Learn.",LAB_MENU.map(([label,key])=>[label,"lab:m:"+key]));
+ if(action==="menu"||action==="games")return labSend(env,msg,action==="menu"?"🌐 Economy Lab\nRead. Play. Learn.":"🎮 Economy Lab • Games\nChoose a game to play.",(action==="menu"?LAB_MENU:LAB_GAMES).map(([label,key])=>[label,"lab:m:"+key]));
  if(["quiz","beauty","public","prison","country","auction","commons","ultimatum","trust","forecast"].includes(action))return labOpen(env,msg,user,action);
  if(action==="market")return labMarket(env,msg,user);
  if(action==="daily")return labSend(env,msg,"Daily challenges: an admin can enable automatic posts in this topic with /dailyon and disable them with /dailyoff.");
@@ -163,15 +164,15 @@ async function labHandle(update,env){
  const parts=cb.data.split(":");
  if(parts[1]==="t"){await labTrade(env,cb,parts[2],parts[3]);return true;}
  if(parts[1]==="v"){await labVote(env,cb,parts[2],Number(parts[3]));return true;}
- if(parts[1]==="m"){await labApi(env,"answerCallbackQuery",{callback_query_id:cb.id});await labAction(env,cb.message,cb.from,parts[2]);return true;}
+ if(parts[1]==="m"){await labApi(env,"answerCallbackQuery",{callback_query_id:cb.id});if(["menu","games"].includes(parts[2])){const main=parts[2]==="menu";await labApi(env,"editMessageText",{chat_id:cb.message.chat.id,message_id:cb.message.message_id,text:main?"🌐 Economy Lab\nRead. Play. Learn.":"🎮 Economy Lab • Games\nChoose a game to play.",reply_markup:labButtons((main?LAB_MENU:LAB_GAMES).map(([label,key])=>[label,"lab:m:"+key]))});}else await labAction(env,cb.message,cb.from,parts[2]);return true;}
  return false;
  }
  const m=update.message;if(!m?.text||m.from?.is_bot||!m.from)return false;
  const daily=m.text.trim().match(/^\/(dailyon|dailyoff)(?:@[\w_]+)?$/i);
  if(daily){const member=await labApi(env,"getChatMember",{chat_id:m.chat.id,user_id:m.from.id});if(!["administrator","creator"].includes(member.status)){await labSend(env,m,"Only group admins can change the schedule.");return true;}await labRun(env,"INSERT INTO settings(chat,thread,enabled) VALUES(?,?,?) ON CONFLICT(chat) DO UPDATE SET thread=excluded.thread,enabled=excluded.enabled",String(m.chat.id),m.message_thread_id??null,daily[1].toLowerCase()==="dailyon"?1:0);await labSend(env,m,"Daily challenge setting saved. Posts at approximately 12:00 UTC.");return true;}
- const match=m.text.trim().match(/^\/(menu|econ|quiz|experiment|country|wallet|leaderboard|profile|market|auction|commons|trust|ultimatum|forecast|daily)(?:@[\w_]+)?$/i);
+ const match=m.text.trim().match(/^\/(menu|econ|game|games|quiz|experiment|country|wallet|leaderboard|profile|market|auction|commons|trust|ultimatum|forecast|daily)(?:@[\w_]+)?$/i);
  if(!match)return false;
- const map={econ:"menu",experiment:"beauty",leaderboard:"rank"};
+ const map={econ:"menu",game:"games",experiment:"beauty",leaderboard:"rank"};
  const cmd=match[1].toLowerCase();await labAction(env,m,m.from,map[cmd]||cmd);return true;
 }
 
