@@ -11,7 +11,7 @@ const LAB_QUIZZES = [
  ["A Pareto improvement makes:",["Everyone strictly better off","Someone better off without making anyone worse off","Total income equal"],1,"At least one person gains and nobody loses."],
  ["In a competitive market, a tax burden falls more heavily on:",["The less elastic side","The more elastic side","Always sellers"],0,"The less responsive side bears more of the economic incidence."]
 ];
-const LAB_MENU = [["🧠 Quick quiz","quiz"],["🧪 Beauty contest","beauty"],["🤝 Public goods","public"],["⚔️ Prisoner's dilemma","prison"],["🏛️ Run a country","country"],["💰 My wallet","wallet"],["🏆 Leaderboard","rank"],["👤 My profile","profile"]];
+const LAB_MENU = [["🧠 Quick quiz","quiz"],["🧪 Beauty contest","beauty"],["🤝 Public goods","public"],["⚔️ Prisoner's dilemma","prison"],["🏛️ Run a country","country"],["💰 My wallet","wallet"],["🏆 Leaderboard","rank"],["👤 My profile","profile"],["🔨 Auction","auction"],["🐟 Common resources","commons"],["⚖️ Ultimatum","ultimatum"],["🤝 Trust game","trust"],["📈 Virtual market","market"],["🔮 Forecast challenge","forecast"],["📅 Daily challenges","daily"]];
 const labNow=()=>Math.floor(Date.now()/1000);
 const labId=()=>crypto.randomUUID().replace(/-/g,"").slice(0,20);
 function labButtons(entries){return {inline_keyboard:entries.map(([text,callback_data])=>[{text,callback_data}])};}
@@ -42,6 +42,21 @@ async function labOpen(env,msg,user,kind){
  question="🤝 Public Goods\nYou have 10 experimental tokens. Contribute 0, 5 or 10 to the shared fund. Total contributions are doubled and divided equally among participants.";labels=["0","5","10"];
  }else if(kind==="prison"){
  question="⚔️ Prisoner's Dilemma\nChoose cooperate or defect. After closing, players are randomly paired. Both cooperate: 3 each; both defect: 1 each; lone defector: 5, cooperator: 0. An unpaired player receives no payoff.";labels=["Cooperate","Defect"];
+  }else if(kind==="auction"){
+ question="🔨 Sealed-bid auction • second price\nEach bidder values the item at 100 experimental tokens. Highest bid wins and pays the second-highest bid (minimum 0). Ties share winner status for XP; no real money.";
+ labels=["0","25","50","75","100","125"];
+ }else if(kind==="commons"){
+ question="🐟 Common resources\nChoose how many fish to harvest: 0, 2 or 4. The lake can sustainably support 2 fish per player. Excess harvest harms everyone.";
+ labels=["0","2","4"];
+ }else if(kind==="ultimatum"){
+ question="⚖️ Ultimatum game • strategy method\nChoose both your offer from 10 tokens and the minimum you would accept. Players are paired at closing; one randomly becomes proposer. Rejection leaves both with zero.";
+ labels=["Offer 1 / accept ≥1","Offer 1 / accept ≥3","Offer 3 / accept ≥1","Offer 3 / accept ≥3","Offer 5 / accept ≥3","Offer 5 / accept ≥5"];
+ }else if(kind==="trust"){
+ question="🤝 Trust game • strategy method\nInvestor starts with 10 tokens. Transfer 0, 5 or 10; transfer triples. Choose also the fraction you would return as trustee. Roles are randomly assigned in pairs.";
+ labels=["Send 0 / return 0%","Send 0 / return 50%","Send 5 / return 0%","Send 5 / return 50%","Send 10 / return 0%","Send 10 / return 50%"];
+ }else if(kind==="forecast"){
+ question="🔮 Simulated market forecast\nA fictional stock starts at $100. At closing a fair random shock changes its price by −5%, 0% or +5%. Predict the direction. This is a simulation, not a real market prediction.";
+ labels=["Lower","Unchanged","Higher"];
  }else if(kind==="country"){
  await labRun(env,"INSERT OR IGNORE INTO countries(chat) VALUES(?)",chat);
  const c=await labFirst(env,"SELECT * FROM countries WHERE chat=?",chat);
@@ -92,6 +107,25 @@ async function labClose(env){
  for(let i=0;i+1<v.length;i+=2){const a=v[i],b=v[i+1];const p=a.choice===b.choice?(a.choice===0?3:1):a.choice===1?5:0;const q=a.choice===b.choice?p:b.choice===1?5:0;result+="\n"+a.name+" ("+opts.labels[a.choice]+", "+p+") vs "+b.name+" ("+opts.labels[b.choice]+", "+q+")";award(a.uid,5+p);award(b.uid,5+q);}
  result+="\nDefection is individually dominant in this payoff matrix, although mutual cooperation pays more than mutual defection.";
  }
+ if(g.kind==="auction"&&v.length){
+ const bids=[0,25,50,75,100,125], sorted=v.map(x=>bids[x.choice]).sort((a,b)=>b-a),top=sorted[0],price=sorted[1]??0;
+ result+="\nHighest bid: "+top+" | Second price: "+price+" | Winner surplus: "+(100-price)+"\nTruthful bidding is weakly dominant in a standard second-price private-value auction.";
+ for(const x of v)award(x.uid,bids[x.choice]===top?15:5);
+ }
+ if(g.kind==="commons"&&v.length){
+ const total=v.reduce((n,x)=>n+2*x.choice,0),capacity=2*v.length,excess=Math.max(0,total-capacity);
+ result+="\nHarvest: "+total+" | Sustainable capacity: "+capacity+" | Excess: "+excess+"\nIndividual payoff = fish harvested minus excess harvest per person. Shared resources can be overused.";
+ for(const x of v)award(x.uid,Math.max(0,Math.round(5+2*x.choice-excess/v.length)));
+ }
+ if(["ultimatum","trust"].includes(g.kind)&&v.length){
+ for(let i=v.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[v[i],v[j]]=[v[j],v[i]];}
+ for(let i=0;i+1<v.length;i+=2){const a=v[i],b=v[i+1];let p,q;
+ if(g.kind==="ultimatum"){const offers=[1,1,3,3,5,5],mins=[1,3,1,3,3,5],offer=offers[a.choice];q=offer>=mins[b.choice]?offer:0;p=q?10-q:0;}
+ else{const transfer=Math.floor(a.choice/2)*5,returned=3*transfer*(b.choice%2)/2;p=10-transfer+returned;q=3*transfer-returned;}
+ result+="\n"+a.name+": "+p+" tokens | "+b.name+": "+q+" tokens";award(a.uid,5+Math.round(p));award(b.uid,5+Math.round(q));}
+ result+="\n"+(g.kind==="ultimatum"?"Fairness and rejection threats can shape bargaining.":"Trust and reciprocity can create gains from exchange.");
+ }
+ if(g.kind==="forecast"&&v.length){const a=crypto.getRandomValues(new Uint32Array(1))[0]%3;result+="\nSimulated outcome: "+opts.labels[a]+"\nRandom shocks cannot reliably be forecast without information.";for(const x of v)award(x.uid,x.choice===a?15:3);}
  if(g.kind==="country"&&v.length){
  const counts=[0,0,0,0];v.forEach(x=>counts[x.choice]++);const max=Math.max(...counts);const winners=counts.map((n,i)=>n===max?i:-1).filter(i=>i>=0);const policy=winners.length===1?winners[0]:3;
  const delta=[[-.5,-2,.6,.2],[1.2,1.1,-.8,2],[.7,.5,-.4,1.5],[.1,-.2,0,.2]][policy];
@@ -108,12 +142,14 @@ async function labClose(env){
 async function labAction(env,msg,user,action){
  const chat=String(msg.chat.id),uid=String(user.id);
  if(action==="menu")return labSend(env,msg,"🌐 Economy Lab\nRead. Play. Learn.",LAB_MENU.map(([label,key])=>[label,"lab:m:"+key]));
- if(["quiz","beauty","public","prison","country"].includes(action))return labOpen(env,msg,user,action);
+ if(["quiz","beauty","public","prison","country","auction","commons","ultimatum","trust","forecast"].includes(action))return labOpen(env,msg,user,action);
+ if(action==="market")return labMarket(env,msg,user);
+ if(action==="daily")return labSend(env,msg,"Daily challenges: an admin can enable automatic posts in this topic with /dailyon and disable them with /dailyoff.");
  if(action==="wallet"||action==="profile"){
  await labPlayer(env,chat,user);
  const p=await labFirst(env,"SELECT * FROM players WHERE chat=? AND uid=?",chat,uid);
  const a=await labFirst(env,"SELECT COALESCE(SUM(points),0) AS xp,COUNT(*) AS rounds FROM awards WHERE chat=? AND uid=?",chat,uid);
- return labSend(env,msg,"👤 "+p.name+"\nXP: "+a.xp+" | Scored rounds: "+a.rounds+"\nVirtual cash: $"+p.cash+"\nNo real money. Trading is not enabled yet.");
+ return labSend(env,msg,"👤 "+p.name+"\nXP: "+a.xp+" | Scored rounds: "+a.rounds+"\nVirtual cash: $"+p.cash+"\nNo real money.");
  }
  if(action==="rank"){
  const rows=await labAll(env,"SELECT p.name,SUM(a.points) AS xp FROM awards a JOIN players p ON p.chat=a.chat AND p.uid=a.uid WHERE a.chat=? AND a.created>=? GROUP BY a.uid ORDER BY xp DESC,a.uid LIMIT 10",chat,labNow()-7*86400);
@@ -125,13 +161,37 @@ async function labHandle(update,env){
  const cb=update.callback_query;
  if(cb?.data?.startsWith("lab:")&&cb.message){
  const parts=cb.data.split(":");
+ if(parts[1]==="t"){await labTrade(env,cb,parts[2],parts[3]);return true;}
  if(parts[1]==="v"){await labVote(env,cb,parts[2],Number(parts[3]));return true;}
  if(parts[1]==="m"){await labApi(env,"answerCallbackQuery",{callback_query_id:cb.id});await labAction(env,cb.message,cb.from,parts[2]);return true;}
  return false;
  }
  const m=update.message;if(!m?.text||m.from?.is_bot||!m.from)return false;
- const match=m.text.trim().match(/^\/(menu|econ|quiz|experiment|country|wallet|leaderboard|profile)(?:@[\w_]+)?$/i);
+ const daily=m.text.trim().match(/^\/(dailyon|dailyoff)(?:@[\w_]+)?$/i);
+ if(daily){const member=await labApi(env,"getChatMember",{chat_id:m.chat.id,user_id:m.from.id});if(!["administrator","creator"].includes(member.status)){await labSend(env,m,"Only group admins can change the schedule.");return true;}await labRun(env,"INSERT INTO settings(chat,thread,enabled) VALUES(?,?,?) ON CONFLICT(chat) DO UPDATE SET thread=excluded.thread,enabled=excluded.enabled",String(m.chat.id),m.message_thread_id??null,daily[1].toLowerCase()==="dailyon"?1:0);await labSend(env,m,"Daily challenge setting saved. Posts at approximately 12:00 UTC.");return true;}
+ const match=m.text.trim().match(/^\/(menu|econ|quiz|experiment|country|wallet|leaderboard|profile|market|auction|commons|trust|ultimatum|forecast|daily)(?:@[\w_]+)?$/i);
  if(!match)return false;
  const map={econ:"menu",experiment:"beauty",leaderboard:"rank"};
  const cmd=match[1].toLowerCase();await labAction(env,m,m.from,map[cmd]||cmd);return true;
+}
+
+const LAB_ASSETS={stock:100,bond:200,gold:150};
+function labPrice(asset){const day=Math.floor(Date.now()/86400000);let hash=0;for(const c of asset)hash=(hash*31+c.charCodeAt(0))>>>0;return Math.max(1,Math.round(LAB_ASSETS[asset]*(1+0.15*Math.sin(day*0.41+hash))));}
+async function labMarket(env,msg,user){
+ const chat=String(msg.chat.id),uid=String(user.id);await labPlayer(env,chat,user);
+ const p=await labFirst(env,"SELECT cash FROM players WHERE chat=? AND uid=?",chat,uid),h=await labAll(env,"SELECT asset,quantity FROM holdings WHERE chat=? AND uid=?",chat,uid);let value=p.cash,lines=["📈 Virtual Market","Simulated daily prices • no real money","Cash: $"+p.cash],buttons=[];
+ for(const asset of Object.keys(LAB_ASSETS)){const price=labPrice(asset),qty=h.find(x=>x.asset===asset)?.quantity||0;value+=price*qty;lines.push(asset+": $"+price+" | owned: "+qty);buttons.push(["Buy "+asset+" ($"+price+")","lab:t:buy:"+asset],["Sell "+asset+" ($"+price+")","lab:t:sell:"+asset]);}
+ lines.push("Net worth: $"+value,"Prices follow an illustrative deterministic cycle, not live markets.");return labSend(env,msg,lines.join("\n"),buttons);
+}
+async function labTrade(env,cb,side,asset){
+ if(!["buy","sell"].includes(side)||!Object.hasOwn(LAB_ASSETS,asset))return;
+ const chat=String(cb.message.chat.id),uid=String(cb.from.id);await labPlayer(env,chat,cb.from);
+ try{const price=labPrice(asset);const r=await labRun(env,"INSERT OR IGNORE INTO lab_trades(id,chat,uid,asset,side,price,created) VALUES(?,?,?,?,?,?,?)",cb.id,chat,uid,asset,side,price,labNow());await labApi(env,"answerCallbackQuery",{callback_query_id:cb.id,text:r.meta.changes?"Trade completed at $"+price:"Already processed.",show_alert:true});}catch(e){await labApi(env,"answerCallbackQuery",{callback_query_id:cb.id,text:"Trade unavailable: check cash or holdings.",show_alert:true});}
+}
+async function labTick(env){
+ await labClose(env);
+ const now=new Date();if(now.getUTCHours()!==12)return;
+ const day=now.toISOString().slice(0,10),settings=await labAll(env,"SELECT * FROM settings WHERE enabled=1");
+ const kinds=["beauty","public","prison","auction","commons","ultimatum","trust","country"],kind=kinds[Math.floor(Date.now()/86400000)%kinds.length];
+ for(const x of settings){const r=await labRun(env,"INSERT OR IGNORE INTO lab_daily(chat,day) VALUES(?,?)",x.chat,day);if(r.meta.changes)try{await labOpen(env,{chat:{id:x.chat},message_thread_id:x.thread},{id:0},kind);}catch(e){console.error("Daily challenge failed",String(e));}}
 }
