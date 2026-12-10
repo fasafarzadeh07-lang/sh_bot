@@ -11,7 +11,7 @@ const LAB_QUIZZES = [
  ["A Pareto improvement makes:",["Everyone strictly better off","Someone better off without making anyone worse off","Total income equal"],1,"At least one person gains and nobody loses."],
  ["In a competitive market, a tax burden falls more heavily on:",["The less elastic side","The more elastic side","Always sellers"],0,"The less responsive side bears more of the economic incidence."]
 ];
-const LAB_MENU = [["🎮 Games","games"],["📈 Virtual market","market"],["💰 My wallet","wallet"],["👤 My profile","profile"],["🏆 Leaderboard","rank"],["📅 Daily challenges","daily"]];
+const LAB_MENU = [["🎮 Games","games"],["📊 Market Snapshot","snapshot"],["📈 Virtual market","market"],["💰 My wallet","wallet"],["👤 My profile","profile"],["🏆 Leaderboard","rank"],["📅 Daily challenges","daily"]];
 const LAB_GAMES = [["🧠 Quick quiz","quiz"],["🧪 Beauty contest","beauty"],["🤝 Public goods","public"],["⚔️ Prisoner's dilemma","prison"],["🔨 Auction","auction"],["🐟 Common resources","commons"],["⚖️ Ultimatum","ultimatum"],["🤝 Trust game","trust"],["🏛️ Run a country","country"],["🔮 Forecast challenge","forecast"],["⬅️ Back to main menu","menu"]];
 const labNow=()=>Math.floor(Date.now()/1000);
 const labId=()=>crypto.randomUUID().replace(/-/g,"").slice(0,20);
@@ -145,6 +145,7 @@ async function labAction(env,msg,user,action){
  if(action==="menu"||action==="games"){await labRepairWebhook(env).catch(e=>console.error("Webhook check failed",String(e)));}
  if(action==="menu"||action==="games")return labSend(env,msg,action==="menu"?"🌐 Economy Lab\nRead. Play. Learn.":"🎮 Economy Lab • Games\nChoose a game to play.",(action==="menu"?LAB_MENU:LAB_GAMES).map(([label,key])=>[label,"lab:m:"+key]));
  if(["quiz","beauty","public","prison","country","auction","commons","ultimatum","trust","forecast"].includes(action))return labOpen(env,msg,user,action);
+ if(action==="snapshot")return labSnapshot(env,msg);
  if(action==="market")return labMarket(env,msg,user);
  if(action==="daily")return labSend(env,msg,"Daily challenges: an admin can enable automatic posts in this topic with /dailyon and disable them with /dailyoff.");
  if(action==="wallet"||action==="profile"){
@@ -177,7 +178,7 @@ async function labHandle(update,env){
  const m=update.message;if(!m?.text||m.from?.is_bot||!m.from)return false;
  const daily=m.text.trim().match(/^\/(dailyon|dailyoff)(?:@[\w_]+)?$/i);
  if(daily){const member=await labApi(env,"getChatMember",{chat_id:m.chat.id,user_id:m.from.id});if(!["administrator","creator"].includes(member.status)){await labSend(env,m,"Only group admins can change the schedule.");return true;}await labRun(env,"INSERT INTO settings(chat,thread,enabled) VALUES(?,?,?) ON CONFLICT(chat) DO UPDATE SET thread=excluded.thread,enabled=excluded.enabled",String(m.chat.id),m.message_thread_id??null,daily[1].toLowerCase()==="dailyon"?1:0);await labSend(env,m,"Daily challenge setting saved. Posts at approximately 12:00 UTC.");return true;}
- const match=m.text.trim().match(/^\/(menu|econ|game|games|quiz|experiment|country|wallet|leaderboard|profile|market|auction|commons|trust|ultimatum|forecast|daily)(?:@[\w_]+)?$/i);
+ const match=m.text.trim().match(/^\/(menu|econ|game|games|quiz|experiment|country|wallet|leaderboard|profile|snapshot|market|auction|commons|trust|ultimatum|forecast|daily)(?:@[\w_]+)?$/i);
  if(!match)return false;
  const map={econ:"menu",game:"games",experiment:"beauty",leaderboard:"rank"};
  const cmd=match[1].toLowerCase();await labAction(env,m,m.from,map[cmd]||cmd);return true;
@@ -216,4 +217,64 @@ async function labRepairWebhook(env){
  if(env.TELEGRAM_WEBHOOK_SECRET)payload.secret_token=env.TELEGRAM_WEBHOOK_SECRET;
  await labApi(env,"setWebhook",payload);
  console.log("Webhook callback_query delivery enabled");
+}
+
+const SNAP_ASSETS=[
+ ["📈 S&P 500","^GSPC",2,""],["💻 Nasdaq 100","^NDX",0,""],["🏭 Dow Jones","^DJI",0,""],["💵 DXY","DX-Y.NYB",3,""],
+ ["🛢️ Brent","BZ=F",2,"$"],["🥇 Gold futures","GC=F",0,"$"],["₿ Bitcoin","BTC-USD",2,"$"],["🔷 Ethereum","ETH-USD",2,"$"],
+ ["💶 EUR/USD","EURUSD=X",5,""],["💷 GBP/USD","GBPUSD=X",5,""]
+];
+const snapNumber=(n,d)=>n.toLocaleString("en-US",{minimumFractionDigits:d,maximumFractionDigits:d});
+function snapChange(n,d=2){const x=Number(n.toFixed(d));return (x>0?"+":"")+x.toFixed(d);}
+async function snapFetch(url,format="json"){
+ const r=await fetch(url,{headers:{"User-Agent":"Mozilla/5.0","Accept":format==="json"?"application/json":"text/csv"},signal:AbortSignal.timeout(6500)});
+ if(!r.ok)throw Error("Market source HTTP "+r.status);
+ return format==="json"?r.json():r.text();
+}
+async function snapQuote(asset){
+ const [label,symbol,decimals,prefix]=asset;
+ for(const host of ["query1.finance.yahoo.com","query2.finance.yahoo.com"]){
+ try{
+ const j=await snapFetch("https://"+host+"/v8/finance/chart/"+encodeURIComponent(symbol)+"?range=1mo&interval=1d");
+ const row=j.chart?.result?.[0],values=row?.indicators?.quote?.[0]?.close||[],times=row?.timestamp||[];
+ const valid=values.map((v,i)=>({v,t:times[i]})).filter(x=>Number.isFinite(x.v)&&Number.isFinite(x.t));
+ if(valid.length<2||valid.at(-2).v<=0)throw Error("Missing quotes");
+ const last=valid.at(-1),prev=valid.at(-2),change=100*(last.v-prev.v)/prev.v;
+ const date=new Date(last.t*1000).toISOString().slice(0,10);
+ return label+": "+prefix+snapNumber(last.v,decimals)+" ("+snapChange(change)+"%) • "+date;
+ }catch(e){console.warn("Snapshot quote unavailable",symbol,host,String(e));}
+ }
+ return label+": unavailable";
+}
+function snapTreasuryRows(csv){
+ const lines=csv.trim().replace(/^\uFEFF/,"").split(/\r?\n/);
+ const parse=line=>line.split(",").map(s=>s.trim().replace(/^"|"$/g,""));
+ const header=parse(lines[0]||""),indexes=["2 Yr","5 Yr","10 Yr","30 Yr"].map(x=>header.indexOf(x)),di=header.indexOf("Date");
+ if(di<0||indexes.some(x=>x<0))return [];
+ const today=new Date().toISOString().slice(0,10);
+ return lines.slice(1).map(line=>{
+ const cells=parse(line),parts=(cells[di]||"").split("/");if(parts.length!==3)return null;
+ const date=parts[2]+"-"+parts[0].padStart(2,"0")+"-"+parts[1].padStart(2,"0");
+ const vals=indexes.map(i=>cells[i]&&cells[i]!=="N/A"?Number(cells[i]):NaN);
+ return date<=today&&vals.every(Number.isFinite)?{date,vals}:null;
+ }).filter(Boolean);
+}
+async function snapYields(){
+ try{
+ const year=new Date().getUTCFullYear(),get=async y=>snapTreasuryRows(await snapFetch("https://home.treasury.gov/resource-center/data-chart-center/interest-rates/daily-treasury-rates.csv/"+y+"/all?_format=csv&field_tdr_date_value="+y+"&type=daily_treasury_yield_curve","text"));
+ let rows=await get(year);if(rows.length<2)rows=rows.concat(await get(year-1));
+ rows=[...new Map(rows.map(x=>[x.date,x])).values()].sort((a,b)=>a.date.localeCompare(b.date));
+ if(rows.length<2)throw Error("Missing yield observations");
+ const last=rows.at(-1),prev=rows.at(-2);
+ return ["Daily par yields • "+last.date,...["2-Year","5-Year","10-Year","30-Year"].map((x,i)=>"🔹 "+x+": "+last.vals[i].toFixed(2)+"% ("+snapChange((last.vals[i]-prev.vals[i])*100,0)+" bps)")];
+ }catch(e){console.warn("Snapshot Treasury unavailable",String(e));return ["Treasury yields unavailable"];}
+}
+async function labSnapshot(env,msg){
+ const key=new Request("https://economy-lab.invalid/cache/market-snapshot-v1");
+ let cached;try{cached=await caches.default.match(key);}catch{}
+ if(cached)return labSend(env,msg,await cached.text());
+ const [quotes,yields]=await Promise.all([Promise.all(SNAP_ASSETS.map(snapQuote)),snapYields()]);
+ const text=["📊 Market Snapshot","","📊 Key Market Prices",...quotes.slice(0,8),"","🇺🇸 US Treasury Yields",...yields,"","💱 Currency Pairs",...quotes.slice(8),"","Yahoo Finance • US Treasury","Latest available daily observations; prices may be delayed or reflect an unfinished trading session."].join("\n");
+ if(quotes.some(x=>!x.endsWith("unavailable"))||yields.length>1){try{await caches.default.put(key,new Response(text,{headers:{"Cache-Control":"public, max-age=60"}}));}catch{}}
+ return labSend(env,msg,text);
 }
