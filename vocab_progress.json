@@ -49,10 +49,11 @@
     "counterparty risk",
     "value at risk",
     "consumer surplus",
-    "compensating variation"
+    "compensating variation",
+    "equivalent variation"
   ],
-  "last_sent_date": "2026-12-10",
-  "last_sent_term": "Compensating Variation",
-  "last_message_id": 345,
+  "last_sent_date": "2026-12-11",
+  "last_sent_term": "Equivalent Variation",
+  "last_message_id": 347,
   "completed_cycles": 0
 }
