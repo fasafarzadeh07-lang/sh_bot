@@ -746,26 +746,9 @@ def send_to_telegram(message):
 
 
 def main():
-    print("Getting news...")
-
-    articles = get_news()
-
-    print(f"Found {len(articles)} articles")
-
-    summary = summarize_news(articles)
-
-    company_returns = get_company_returns()
-
-    # Market Snapshot is now available on demand via the Telegram Worker.
-    final_message = summary
-    if company_returns:
-        final_message += f"\n\n{company_returns}"
-
-    print("Summary created")
-
-    send_to_telegram(final_message)
-
-    print("Posted to Telegram")
+    # The legacy automatic news briefing is retired. News is now on demand
+    # via the Economy Lab Telegram Worker. Keep source functions for reuse.
+    print("Legacy scheduled economic news briefing disabled; use /news in Telegram.")
 
 
 if __name__ == "__main__":
