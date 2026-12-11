@@ -186,7 +186,7 @@ async function labAction(env,msg,user,action,edit=false){
  if(action.startsWith("news_"))return labNews(env,msg,action.slice(5),edit);
  if(action==="snapshot")return labSnapshot(env,msg,edit);
  if(action==="market")return labMarket(env,labGameDestination(msg),user);
- if(action==="daily")return labView(env,msg,"Daily challenges: an admin can enable automatic posts with /dailyon and disable them with /dailyoff. Games are posted in the dedicated Games topic.",LAB_HOME,edit);
+ if(action==="daily")return labView(env,msg,"Scheduled challenges alternate: one day a new game, the next day its results (24-hour rounds). An admin can enable with /dailyon or disable with /dailyoff. Games are posted in the dedicated Games topic.",LAB_HOME,edit);
  if(action==="wallet"||action==="profile"){
  await labPlayer(env,chat,user);
  const p=await labFirst(env,"SELECT * FROM players WHERE chat=? AND uid=?",chat,uid);
@@ -213,7 +213,7 @@ async function labHandle(update,env){
  }
  const m=update.message;if(!m?.text||m.from?.is_bot||!m.from)return false;
  const daily=m.text.trim().match(/^\/(dailyon|dailyoff)(?:@[\w_]+)?$/i);
- if(daily){const member=await labApi(env,"getChatMember",{chat_id:m.chat.id,user_id:m.from.id});if(!["administrator","creator"].includes(member.status)){await labSend(env,m,"Only group admins can change the schedule.");return true;}await labRun(env,"INSERT INTO settings(chat,thread,enabled) VALUES(?,?,?) ON CONFLICT(chat) DO UPDATE SET thread=excluded.thread,enabled=excluded.enabled",String(m.chat.id),labGameDestination(m).message_thread_id??null,daily[1].toLowerCase()==="dailyon"?1:0);await labSend(env,m,"Daily challenge setting saved. Posts at approximately 12:00 UTC.");return true;}
+ if(daily){const member=await labApi(env,"getChatMember",{chat_id:m.chat.id,user_id:m.from.id});if(!["administrator","creator"].includes(member.status)){await labSend(env,m,"Only group admins can change the schedule.");return true;}await labRun(env,"INSERT INTO settings(chat,thread,enabled) VALUES(?,?,?) ON CONFLICT(chat) DO UPDATE SET thread=excluded.thread,enabled=excluded.enabled",String(m.chat.id),labGameDestination(m).message_thread_id??null,daily[1].toLowerCase()==="dailyon"?1:0);await labSend(env,m,"Daily challenge setting saved. New games every other day at approximately 12:00 UTC; results the following day.");return true;}
  const match=m.text.trim().match(/^\/(menu|econ|game|games|quiz|experiment|country|wallet|leaderboard|profile|news|snapshot|market|auction|commons|trust|ultimatum|forecast|daily)(?:@[\w_]+)?$/i);
  if(!match)return false;
  const map={econ:"menu",game:"games",experiment:"beauty",leaderboard:"rank"};
@@ -238,7 +238,7 @@ async function labTick(env){
  await labClose(env);
  const now=new Date();if(now.getUTCHours()!==12)return;
  const day=now.toISOString().slice(0,10),settings=await labAll(env,"SELECT * FROM settings WHERE enabled=1");
- const kinds=["auction","commons","ultimatum","trust","country","beauty","public","prison"];const offset=Math.floor((Date.parse(day+"T00:00:00Z")-Date.parse("2026-12-13T00:00:00Z"))/86400000);const kind=kinds[((offset%kinds.length)+kinds.length)%kinds.length];
+ const kinds=["auction","commons","ultimatum","trust","country","beauty","public","prison"];const offset=Math.floor((Date.parse(day+"T00:00:00Z")-Date.parse("2026-12-13T00:00:00Z"))/86400000);if(offset<0||offset%2!==0)return;const index=Math.floor(offset/2);const kind=kinds[index%kinds.length];
  for(const x of settings){const r=await labRun(env,"INSERT OR IGNORE INTO lab_daily(chat,day) VALUES(?,?)",x.chat,day);if(r.meta.changes)try{await labOpen(env,{chat:{id:x.chat},message_thread_id:x.thread},{id:0},kind);}catch(e){console.error("Daily challenge failed",String(e));}}
 }
 
