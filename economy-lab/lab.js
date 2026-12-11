@@ -55,6 +55,14 @@ async function labOpen(env,msg,user,kind){
  const existing=await labFirst(env,"SELECT * FROM games WHERE chat=? AND thread IS ? AND kind=? AND closed=0 AND closes>? ORDER BY closes LIMIT 1",chat,thread,kind,labNow());
  if(existing&&kind!=="quiz")return labSend(env,msg,"A round is already running.\n"+existing.question,JSON.parse(existing.options).labels.map((v,i)=>[v,"lab:v:"+existing.id+":"+i]));
  let question, labels, correct=null, explanation="", duration=86400;
+ const revised=await labGameV3(env,chat,kind);
+ if(revised){
+  const id=labId(),duration=86400;
+  await labRun(env,"INSERT INTO games(id,chat,thread,kind,question,options,answer,closes) VALUES(?,?,?,?,?,?,?,?)",id,chat,thread,kind,revised.question,JSON.stringify(revised),null,labNow()+duration);
+  const post=await labSend(env,msg,revised.question+"\n⏳ 24 hours • One hidden choice per player",revised.labels.map((v,i)=>[v,"lab:v:"+id+":"+i]));
+  await labExplainFA(env,msg,post,revised.fa);
+  return;
+ }
  if(kind==="quiz"){
  const q=LAB_QUIZZES[Math.floor(Math.random()*LAB_QUIZZES.length)];[question,labels,correct,explanation]=q;duration=600;
  }else if(kind==="beauty"){
@@ -87,7 +95,8 @@ async function labOpen(env,msg,user,kind){
  }else return;
  const id=labId();
  await labRun(env,"INSERT INTO games(id,chat,thread,kind,question,options,answer,closes) VALUES(?,?,?,?,?,?,?,?)",id,chat,thread,kind,question,JSON.stringify({labels,explanation}),correct,labNow()+duration);
- await labSend(env,msg,question+"\n⏳ "+(duration===600?"10 minutes":"24 hours"),labels.map((v,i)=>[v,"lab:v:"+id+":"+i]));
+ const post=await labSend(env,msg,question+"\n⏳ "+(duration===600?"10 minutes":"24 hours"),labels.map((v,i)=>[v,"lab:v:"+id+":"+i]));
+ await labExplainFA(env,msg,post,labLegacyFA(kind));
 }
 async function labAward(env,g,uid,points){
  await labRun(env,"INSERT OR IGNORE INTO awards(game,uid,chat,points,created) VALUES(?,?,?,?,?)",g.id,uid,g.chat,points,labNow());
@@ -112,6 +121,12 @@ async function labClose(env){
  let result="📊 Results • "+g.kind+"\nParticipants: "+v.length;
  const statements=[];
  const award=(uid,points)=>statements.push(env.LAB_DB.prepare("INSERT OR IGNORE INTO awards(game,uid,chat,points,created) VALUES(?,?,?,?,?)").bind(g.id,uid,g.chat,points,labNow()));
+ if(opts.version===3){
+ const settled=labSettleV3(g,opts,v);
+ result+="\n"+settled.text;
+ for(const x of settled.awards)award(x.uid,x.points);
+ if(settled.delta)statements.push(env.LAB_DB.prepare("UPDATE countries SET turn=turn+1,growth=growth+?,inflation=MAX(0,inflation+?),unemployment=MAX(0,MIN(100,unemployment+?)),debt=MAX(0,debt+?) WHERE chat=? AND EXISTS(SELECT 1 FROM games WHERE id=? AND closed=0)").bind(...settled.delta,g.chat,g.id));
+ }else{
  if(g.kind==="quiz"){result+="\nAnswer: "+opts.labels[g.answer]+"\n"+opts.explanation;for(const x of v)award(x.uid,x.choice===g.answer?10:0);}
  if(g.kind==="beauty"&&v.length){
  const mean=v.reduce((s,x)=>s+x.choice*10,0)/v.length,target=mean*2/3,best=Math.min(...v.map(x=>Math.abs(x.choice*10-target)));
@@ -154,6 +169,7 @@ async function labClose(env){
  statements.push(env.LAB_DB.prepare("UPDATE countries SET turn=turn+1,growth=growth+?,inflation=MAX(0,inflation+?),unemployment=MAX(0,unemployment+?),debt=MAX(0,debt+?) WHERE chat=? AND EXISTS(SELECT 1 FROM games WHERE id=? AND closed=0)").bind(...delta,g.chat,g.id));
  result+="\nPolicy: "+opts.labels[policy]+(winners.length>1?" (tie: hold policy)":"")+"\nIllustrative changes: growth "+delta[0]+", inflation "+delta[1]+", unemployment "+delta[2]+", debt "+delta[3]+" percentage points.";
  for(const x of v)award(x.uid,5);
+ }
  }
  statements.push(env.LAB_DB.prepare("UPDATE games SET closed=1 WHERE id=? AND closed=0").bind(g.id));
  // Cron invocations are expected to be serialized; awards are idempotent.
@@ -361,4 +377,97 @@ async function labNews(env,msg,category,edit=false){
  }
  const entries=[["🔄 Refresh","lab:m:news_"+category],["⬅️ News categories","lab:m:news"],["🏠 Main menu","lab:m:menu"]];
  return labPanel(env,waiting,text.slice(0,3900),entries);
+}
+
+
+// Versioned rules: existing posted rounds retain their original contracts.
+function labLegacyFA(kind){
+ const map={
+ quiz:"این یک سؤال چهارچوب اقتصاد است. گزینه‌ای را که درست می‌دانید انتخاب کنید؛ پس از ثبت پاسخ، توضیح علمی پاسخ را می‌بینید. هر نفر یک پاسخ دارد.",
+ beauty:"عددی بین صفر و صد انتخاب کنید. بات میانگین عددهای همه را حساب می‌کند و دو سوم آن را هدف قرار می‌دهد. مثلاً اگر میانگین ۶۰ باشد، هدف ۴۰ است. باید حدس بزنید دیگران چه عددی انتخاب می‌کنند.",
+ public:"هر نفر ۱۰ ژتون فرضی دارد و می‌تواند بخشی از آن را به صندوق مشترک بدهد. مبلغ صندوق دو برابر و بین همه تقسیم می‌شود؛ حتی کسانی که چیزی نداده‌اند. انتخاب شما بین منفعت شخصی و منفعت جمعی است.",
+ prison:"شما با یک نفر دیگر جفت می‌شوید. اگر هر دو همکاری کنید، هر نفر ۳ ژتون می‌گیرد؛ اگر هر دو خیانت کنید، هر نفر ۱ ژتون. اگر یکی خیانت کند و دیگری همکاری، خائن ۵ و دیگری صفر می‌گیرد. باید رفتار طرف مقابل را پیش‌بینی کنید.",
+ country:"شما به سیاست اقتصادی یک کشور فرضی رأی می‌دهید. افزایش نرخ بهره، افزایش مخارج دولت، کاهش مالیات یا ادامه سیاست فعلی را انتخاب کنید. نتیجه رأی جمعی روی تورم، بیکاری، رشد و بدهی کشور اثر می‌گذارد. مدل ساده و آموزشی است."
+ };return map[kind]||"یک گزینه را انتخاب کنید. پاسخ‌ها تا پایان بازی مخفی هستند و سپس نتیجه اعلام می‌شود. هیچ پول واقعی در کار نیست.";
+}
+async function labExplainFA(env,msg,post,fa){
+ const p={chat_id:msg.chat.id,text:"🇮🇷 راهنمای بازی\n\n"+fa+"\n\nتمام ژتون‌ها و امتیازها مجازی‌اند. برای شرکت روی دکمه پیام بازی بزنید.",reply_parameters:{message_id:post.message_id,allow_sending_without_reply:true}};
+ if(msg.message_thread_id!=null)p.message_thread_id=msg.message_thread_id;
+ try{await labApi(env,"sendMessage",p);}catch(e){console.error("Persian guide failed",String(e));}
+}
+const LAB_FORECASTS=[
+ {question:"A company has a 40% chance of strong earnings. A positive signal occurs with probability 75% if earnings are strong and 25% otherwise. Given a positive signal, estimate the probability of strong earnings.",labels:["25%","40%","50%","67%","75%"],answer:3,why:"Bayes: 0.40×0.75 / (0.40×0.75+0.60×0.25) = 2/3.",fa:"فرض کنید احتمال گزارش سود قوی یک شرکت ۴۰٪ است. اگر سود واقعاً قوی باشد، احتمال مشاهده یک علامت مثبت ۷۵٪ و اگر قوی نباشد ۲۵٪ است. اکنون علامت مثبت دیده‌ایم. احتمال جدیدِ سود قوی را حدس بزنید. باید احتمال اولیه و کیفیت علامت را با هم در نظر بگیرید."},
+ {question:"Two investments cost 100 tokens. A pays 140 with probability 50%, otherwise 80. B pays 115 for certain. Which choice has the higher expected net payoff?",labels:["Investment A","Investment B","Same expected payoff"],answer:1,why:"A expected net payoff = 10; B = 15. Risk preferences are a separate question.",fa:"دو سرمایه‌گذاری هر کدام ۱۰۰ ژتون هزینه دارند. گزینه A با احتمال برابر ۱۴۰ یا ۸۰ ژتون برمی‌گرداند. گزینه B قطعاً ۱۱۵ ژتون می‌دهد. کدام گزینه میانگین سود مورد انتظار بیشتری دارد؟ بحث ریسک‌پذیری جدا از محاسبه میانگین است."},
+ {question:"Demand is Q = 100 − 2P. A seller can serve all demand at a constant marginal cost of 10. Which listed price maximizes profit?",labels:["15","25","30","40","50"],answer:2,why:"Profit = (P−10)(100−2P); its maximum is at P=30.",fa:"فروشنده‌ای دارید که اگر قیمت را P بگذارد، تعداد مشتری‌ها برابر ۱۰۰ منهای دو برابر قیمت است. هزینه تولید هر واحد ۱۰ ژتون است. قیمتی را انتخاب کنید که سود کل (درآمد منهای هزینه) بیشتری ایجاد کند. قیمت خیلی بالا مشتری کم و قیمت خیلی پایین سود هر فروش را کم می‌کند."}
+];
+const LAB_SHOCKS=[
+ {name:"Energy supply shock",fa:"شوک عرضه انرژی: قیمت انرژی بالا رفته و هم‌زمان تولید تحت فشار است.",base:[-0.8,2,0.5,0.5]},
+ {name:"Demand recession",fa:"رکود تقاضا: خانوارها کمتر خرج می‌کنند و بیکاری رو به افزایش است.",base:[-1.6,-1.2,1.3,1]},
+ {name:"Demand boom",fa:"رونق تقاضا: اقتصاد سریع‌تر رشد کرده اما فشار تورمی ایجاد شده است.",base:[1.2,1.6,-0.6,0]},
+ {name:"Debt financing shock",fa:"بحران تأمین مالی: هزینه استقراض بالا رفته و بودجه دولت تحت فشار است.",base:[-0.5,0.4,0.4,2.5]}
+];
+async function labGameV3(env,chat,kind){
+ const mk=(question,labels,fa,extra={})=>({version:3,question,labels,fa,...extra});
+ if(kind==="auction")return mk("🔨 First-price sealed-bid auction\nThe item is worth 100 tokens to each bidder. Highest bid wins and pays THEIR OWN bid. One winner is randomly selected among tied high bids. Winner earns value minus price; others earn 0. XP = 5 + nonnegative profit.",["0","10","20","30","40","50","60","70","80","90","100"],"همه برای یک کالا ارزش ۱۰۰ ژتونی در نظر می‌گیرند. مبلغ پیشنهادی خودتان را مخفیانه ثبت کنید. بالاترین پیشنهاد برنده می‌شود و دقیقاً همان مبلغی را می‌پردازد که خودش پیشنهاد داده. مثلاً اگر با پیشنهاد ۷۰ برنده شوید، ۳۰ ژتون سود می‌کنید. پیشنهاد بالاتر احتمال برد را زیاد ولی سود را کم می‌کند. در تساوی فقط یک نفر به قید قرعه برنده می‌شود. ۵ XP مشارکت به‌علاوه سود غیرمنفی دارید.",{values:[0,10,20,30,40,50,60,70,80,90,100],min:2});
+ if(kind==="public")return mk("🤝 Public Goods • contribution dilemma\nEach player owns 10 tokens. Contribute 0, 2, 4, 6, 8 or 10. The shared pot is multiplied by 1.5 and split equally among everyone. Your payoff = unspent tokens + your share. XP = rounded payoff.",["0","2","4","6","8","10"],"هر نفر ۱۰ ژتون دارد و می‌تواند صفر تا ۱۰ ژتون به صندوق مشترک بدهد. بات صندوق را ۱٫۵ برابر می‌کند و بین همه، حتی کسانی که چیزی نداده‌اند، مساوی تقسیم می‌کند. مثلاً اگر ۴ نفر در مجموع ۲۰ ژتون بدهند، سهم هر نفر ۷٫۵ است. کسی که ۴ ژتون داده، ۶ ژتون برای خودش نگه داشته و در نهایت ۱۳٫۵ دارد. امتیاز بر اساس دریافتی واقعی بازی است.",{values:[0,2,4,6,8,10],min:2});
+ if(kind==="commons")return mk("🐟 Fishery dilemma\nEach player has 10 tokens. Harvest 0–4 fish (2 tokens revenue each). Sustainable capacity is 2 fish/player. Everyone pays an equal environmental penalty of 3 tokens per excess fish, shared across all players. Payoff = 10 + revenue − penalty share. XP = rounded nonnegative payoff.",["0","1","2","3","4"],"فرض کنید همه از یک دریاچه ماهی می‌گیرند. هر ماهی ۲ ژتون درآمد دارد و هر نفر از ابتدا ۱۰ ژتون دارد. دریاچه برای هر نفر حداکثر دو ماهی ظرفیت پایدار دارد. اگر مجموع صید از ظرفیت بگذرد، به ازای هر ماهی اضافه ۳ ژتون خسارت ایجاد می‌شود که بین همه تقسیم می‌شود. پس زیاد صید کردن درآمد شخصی را زیاد می‌کند ولی به دیگران و خودتان آسیب می‌زند.",{values:[0,1,2,3,4],min:2});
+ if(kind==="ultimatum"){
+ const plans=[];for(const offer of [1,3,5])for(const min of [1,3,5])plans.push([offer,min]);
+ return mk("⚖️ Ultimatum • strategy method\nChoose an offer from 10 tokens AND your minimum acceptable offer. Random pairs and roles at closing. If accepted, proposer keeps 10 − offer, responder gets offer; otherwise both get zero. Unpaired players receive participation XP only.",plans.map(x=>"Offer "+x[0]+" / accept ≥"+x[1]),"دو نفر باید ۱۰ ژتون را تقسیم کنند. یکی پیشنهاد می‌دهد و دیگری قبول یا رد می‌کند. مثلاً پیشنهاد ۳ یعنی طرف مقابل ۳ و پیشنهاددهنده ۷ ژتون می‌گیرد. اگر طرف مقابل حداقل ۵ بخواهد، پیشنهاد رد می‌شود و هر دو صفر می‌گیرند. چون نقش‌ها بعداً تصادفی مشخص می‌شوند، الان هم مبلغ پیشنهادی خودتان و هم حداقل مبلغی را که قبول می‌کنید انتخاب کنید.",{plans,min:2});
+ }
+ if(kind==="trust"){
+ const plans=[];for(const transfer of [0,5,10])for(const pct of [0,25,50,75])plans.push([transfer,pct]);
+ return mk("🤝 Trust game • strategy method\nInvestor has 10 tokens. Transfer 0, 5 or 10; the transfer triples. Trustee returns 0%, 25%, 50% or 75% of received tokens. Choose both decisions before random pairing and roles. Payoffs determine XP.",plans.map(x=>"Send "+x[0]+" / return "+x[1]+"%"),"یکی از دو بازیکن سرمایه‌گذار و دیگری دریافت‌کننده است. سرمایه‌گذار ۱۰ ژتون دارد؛ هر مقدار بفرستد سه برابر به طرف مقابل می‌رسد. مثلاً ارسال ۵ ژتون باعث می‌شود طرف مقابل ۱۵ ژتون بگیرد. اگر او ۵۰٪ را برگرداند، ۷٫۵ ژتون به سرمایه‌گذار می‌دهد. چون نقش‌ها بعداً مشخص می‌شوند، هم مقدار ارسال خودتان و هم درصدی را که در نقش دریافت‌کننده پس می‌دهید انتخاب کنید.",{plans,min:2});
+ }
+ if(kind==="forecast"){
+ const f=LAB_FORECASTS[crypto.getRandomValues(new Uint32Array(1))[0]%LAB_FORECASTS.length];
+ return mk("🔮 Economic decision challenge\n"+f.question,f.labels,f.fa,{correct:f.answer,why:f.why,min:1});
+ }
+ if(kind==="country"){
+ await labRun(env,"INSERT OR IGNORE INTO countries(chat) VALUES(?)",chat);
+ const c=await labFirst(env,"SELECT * FROM countries WHERE chat=?",chat);
+ const shock=LAB_SHOCKS[c.turn%LAB_SHOCKS.length];
+ return mk("🏛️ Republic of Novara • Quarter "+(c.turn+1)+"\nGDP growth: "+c.growth.toFixed(1)+"% | Inflation: "+c.inflation.toFixed(1)+"%\nUnemployment: "+c.unemployment.toFixed(1)+"% | Debt/GDP: "+c.debt.toFixed(1)+"%\nScenario: "+shock.name+"\nVote for a policy. Collective goal: growth near 3%, inflation near 2%, lower unemployment and sustainable debt. No policy solves everything. This is a toy model.",["Raise rates","Increase public spending","Cut taxes","Targeted fiscal consolidation","Hold policy"],shock.fa+"\nشما به عنوان دولت باید بین مهار تورم، کاهش بیکاری، رشد اقتصادی و کنترل بدهی تصمیم بگیرید. افزایش نرخ بهره معمولاً تقاضا را کم می‌کند؛ افزایش هزینه دولت می‌تواند اشتغال را تقویت کند ولی بدهی را بیشتر کند. گزینه منتخب جمع در مدل فرضی اجرا می‌شود و فصل بعد کشور از همان وضعیت ادامه می‌دهد. این مدل آموزشی است و پیش‌بینی واقعی نیست.",{shock:shock.base,min:1});
+ }
+ return null;
+}
+function labSettleV3(g,o,v){
+ const awards=[],add=(x,p)=>awards.push({uid:x.uid,points:Math.max(0,Math.round(p))});
+ const fmt=n=>Number(n.toFixed(2)).toString();
+ let text="",delta;
+ if(v.length<(o.min||1)){
+ for(const x of v)add(x,5);
+ return {text:"Not enough participants for this round. Participation XP only.",awards};
+ }
+ if(g.kind==="auction"){
+ const top=Math.max(...v.map(x=>o.values[x.choice])),ties=v.filter(x=>o.values[x.choice]===top);
+ const winner=ties[crypto.getRandomValues(new Uint32Array(1))[0]%ties.length],profit=100-top;
+ text="Winning bidder: "+winner.name+"\nWinning bid and price: "+top+"\nWinner profit: "+profit+" tokens\nHigher bids improve the chance of winning but reduce profit if you win.";
+ for(const x of v)add(x,5+(x.uid===winner.uid?profit:0));
+ }else if(g.kind==="public"){
+ const total=v.reduce((n,x)=>n+o.values[x.choice],0),share=1.5*total/v.length;
+ text="Total contributed: "+total+" | Share per player: "+fmt(share)+"\n"+v.map(x=>x.name+": "+fmt(10-o.values[x.choice]+share)+" tokens").join("\n")+"\nFree-riding can benefit an individual while reducing the collective return.";
+ for(const x of v)add(x,10-o.values[x.choice]+share);
+ }else if(g.kind==="commons"){
+ const total=v.reduce((n,x)=>n+o.values[x.choice],0),cap=2*v.length,penalty=3*Math.max(0,total-cap)/v.length;
+ text="Harvest: "+total+" | Capacity: "+cap+"\nDamage per player: "+fmt(penalty)+" tokens\n"+v.map(x=>x.name+": "+fmt(10+2*o.values[x.choice]-penalty)+" tokens").join("\n")+"\nPrivate gains can create a shared environmental cost.";
+ for(const x of v)add(x,10+2*o.values[x.choice]-penalty);
+ }else if(g.kind==="ultimatum"||g.kind==="trust"){
+ const paired=v.slice();for(let i=paired.length-1;i>0;i--){const j=crypto.getRandomValues(new Uint32Array(1))[0]%(i+1);[paired[i],paired[j]]=[paired[j],paired[i]];}
+ for(let i=0;i+1<paired.length;i+=2){const a=paired[i],b=paired[i+1];let p,q,detail;
+ if(g.kind==="ultimatum"){const offer=o.plans[a.choice][0],min=o.plans[b.choice][1],ok=offer>=min;p=ok?10-offer:0;q=ok?offer:0;detail="offer "+offer+", minimum "+min+(ok?" — accepted":" — rejected");}
+ else{const sent=o.plans[a.choice][0],pct=o.plans[b.choice][1],back=3*sent*pct/100;p=10-sent+back;q=3*sent-back;detail="sent "+sent+", returned "+fmt(back)+" ("+pct+"%)";}
+ text+=(text?"\n":"")+a.name+" / "+b.name+": "+detail+"\nPayoffs: "+fmt(p)+" / "+fmt(q);add(a,5+p);add(b,5+q);}
+ if(paired.length%2){const x=paired.at(-1);text+="\n"+x.name+": unpaired, +5 participation XP";add(x,5);}
+ text+="\n"+(g.kind==="trust"?"Trust creates potential gains, but the trustee determines how they are shared.":"Rejecting an unfair offer sacrifices income and can affect bargaining incentives.");
+ }else if(g.kind==="forecast"){
+ text="Correct answer: "+o.labels[o.correct]+"\n"+o.why;for(const x of v)add(x,x.choice===o.correct?20:5);
+ }else if(g.kind==="country"){
+ const counts=o.labels.map((_,i)=>v.filter(x=>x.choice===i).length),max=Math.max(...counts),win=counts.map((n,i)=>n===max?i:-1).filter(i=>i>=0),policy=win.length===1?win[0]:4;
+ const effects=[[-.7,-2.5,.7,.5],[1.6,1.2,-1.2,2.5],[1,.7,-.7,1.8],[-.6,-.5,.4,-2],[0,0,0,0]][policy];
+ delta=effects.map((x,i)=>x+o.shock[i]);
+ text="Selected policy: "+o.labels[policy]+(win.length>1?" (tie: hold policy)":"")+"\nVotes: "+counts.join(" / ")+"\nCombined shock and policy effects (percentage points):\nGrowth "+fmt(delta[0])+" | Inflation "+fmt(delta[1])+"\nUnemployment "+fmt(delta[2])+" | Debt/GDP "+fmt(delta[3])+"\nNext quarter starts from the updated country. These are illustrative assumptions, not estimated causal effects.";
+ for(const x of v)add(x,5);
+ }
+ return {text,awards,delta};
 }
