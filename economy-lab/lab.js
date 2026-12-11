@@ -29,7 +29,12 @@ const labAll=async(env,sql,...p)=>(await env.LAB_DB.prepare(sql).bind(...p).all(
 async function labPlayer(env,chat,user){
  await labRun(env,"INSERT INTO players(chat,uid,name) VALUES(?,?,?) ON CONFLICT(chat,uid) DO UPDATE SET name=excluded.name",chat,String(user.id),(user.first_name||"Player").slice(0,60));
 }
+const LAB_GAME_CHAT="-1004291242337", LAB_GAME_THREAD=4889;
+function labGameDestination(msg){
+ return String(msg.chat.id)===LAB_GAME_CHAT?{...msg,message_thread_id:LAB_GAME_THREAD}:msg;
+}
 async function labOpen(env,msg,user,kind){
+ msg=labGameDestination(msg);
  const chat=String(msg.chat.id), thread=msg.message_thread_id??null;
  const existing=await labFirst(env,"SELECT * FROM games WHERE chat=? AND thread IS ? AND kind=? AND closed=0 AND closes>? ORDER BY closes LIMIT 1",chat,thread,kind,labNow());
  if(existing&&kind!=="quiz")return labSend(env,msg,"A round is already running.\n"+existing.question,JSON.parse(existing.options).labels.map((v,i)=>[v,"lab:v:"+existing.id+":"+i]));
@@ -137,18 +142,18 @@ async function labClose(env){
  statements.push(env.LAB_DB.prepare("UPDATE games SET closed=1 WHERE id=? AND closed=0").bind(g.id));
  // Cron invocations are expected to be serialized; awards are idempotent.
  await env.LAB_DB.batch(statements);
- await labSend(env,{chat:{id:g.chat},message_thread_id:g.thread},result.slice(0,3900));
+ await labSend(env,labGameDestination({chat:{id:g.chat},message_thread_id:g.thread}),result.slice(0,3900));
  }
 }
 async function labAction(env,msg,user,action){
  const chat=String(msg.chat.id),uid=String(user.id);
  if(action==="menu"||action==="games"){await labRepairWebhook(env).catch(e=>console.error("Webhook check failed",String(e)));}
  if(action==="menu"||action==="games")return labSend(env,msg,action==="menu"?"🌐 Economy Lab\nRead. Play. Learn.":"🎮 Economy Lab • Games\nChoose a game to play.",(action==="menu"?LAB_MENU:LAB_GAMES).map(([label,key])=>[label,"lab:m:"+key]));
- if(["quiz","beauty","public","prison","country","auction","commons","ultimatum","trust","forecast"].includes(action))return labOpen(env,msg,user,action);
+ if(["quiz","beauty","public","prison","country","auction","commons","ultimatum","trust","forecast"].includes(action)){const dest=labGameDestination(msg);if(dest.message_thread_id!==msg.message_thread_id)await labSend(env,msg,"🎮 Opening the game in the dedicated Games topic: https://t.me/c/4291242337/4889").catch(()=>{});return labOpen(env,dest,user,action);}
  if(action==="news")return labSend(env,msg,NEWS_TITLE,newsButtons());
  if(action.startsWith("news_"))return labNews(env,msg,action.slice(5));
  if(action==="snapshot")return labSnapshot(env,msg);
- if(action==="market")return labMarket(env,msg,user);
+ if(action==="market")return labMarket(env,labGameDestination(msg),user);
  if(action==="daily")return labSend(env,msg,"Daily challenges: an admin can enable automatic posts in this topic with /dailyon and disable them with /dailyoff.");
  if(action==="wallet"||action==="profile"){
  await labPlayer(env,chat,user);
@@ -179,7 +184,7 @@ async function labHandle(update,env){
  }
  const m=update.message;if(!m?.text||m.from?.is_bot||!m.from)return false;
  const daily=m.text.trim().match(/^\/(dailyon|dailyoff)(?:@[\w_]+)?$/i);
- if(daily){const member=await labApi(env,"getChatMember",{chat_id:m.chat.id,user_id:m.from.id});if(!["administrator","creator"].includes(member.status)){await labSend(env,m,"Only group admins can change the schedule.");return true;}await labRun(env,"INSERT INTO settings(chat,thread,enabled) VALUES(?,?,?) ON CONFLICT(chat) DO UPDATE SET thread=excluded.thread,enabled=excluded.enabled",String(m.chat.id),m.message_thread_id??null,daily[1].toLowerCase()==="dailyon"?1:0);await labSend(env,m,"Daily challenge setting saved. Posts at approximately 12:00 UTC.");return true;}
+ if(daily){const member=await labApi(env,"getChatMember",{chat_id:m.chat.id,user_id:m.from.id});if(!["administrator","creator"].includes(member.status)){await labSend(env,m,"Only group admins can change the schedule.");return true;}await labRun(env,"INSERT INTO settings(chat,thread,enabled) VALUES(?,?,?) ON CONFLICT(chat) DO UPDATE SET thread=excluded.thread,enabled=excluded.enabled",String(m.chat.id),labGameDestination(m).message_thread_id??null,daily[1].toLowerCase()==="dailyon"?1:0);await labSend(env,m,"Daily challenge setting saved. Posts at approximately 12:00 UTC.");return true;}
  const match=m.text.trim().match(/^\/(menu|econ|game|games|quiz|experiment|country|wallet|leaderboard|profile|news|snapshot|market|auction|commons|trust|ultimatum|forecast|daily)(?:@[\w_]+)?$/i);
  if(!match)return false;
  const map={econ:"menu",game:"games",experiment:"beauty",leaderboard:"rank"};
