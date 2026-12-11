@@ -23,6 +23,22 @@ async function labApi(env,method,payload){
 async function labSend(env,msg,text,entries){
  const p={chat_id:msg.chat.id,text};if(msg.message_thread_id!=null)p.message_thread_id=msg.message_thread_id;if(entries)p.reply_markup=labButtons(entries);return labApi(env,"sendMessage",p);
 }
+// Navigation panels edit the bot's existing message, never publish another panel.
+const LAB_HOME=[["⬅️ Back to main menu","lab:m:menu"]];
+async function labPanel(env,msg,text,entries=LAB_HOME){
+ const payload={chat_id:msg.chat.id,message_id:msg.message_id,text,reply_markup:labButtons(entries),link_preview_options:{is_disabled:true}};
+ try{return await labApi(env,"editMessageText",payload);}
+ catch(e){if(String(e).includes("message is not modified"))return msg;throw e;}
+}
+async function labView(env,msg,text,entries=LAB_HOME,edit=false){
+ if(edit)return labPanel(env,msg,text,entries);
+ return labSend(env,msg,text,entries);
+}
+async function labLoading(env,msg,text,edit){
+ if(edit){await labPanel(env,msg,text,[]);return msg;}
+ const sent=await labSend(env,msg,text,[]);
+ return {...msg,message_id:sent.message_id};
+}
 const labRun=(env,sql,...p)=>env.LAB_DB.prepare(sql).bind(...p).run();
 const labFirst=(env,sql,...p)=>env.LAB_DB.prepare(sql).bind(...p).first();
 const labAll=async(env,sql,...p)=>(await env.LAB_DB.prepare(sql).bind(...p).all()).results;
@@ -145,25 +161,25 @@ async function labClose(env){
  await labSend(env,labGameDestination({chat:{id:g.chat},message_thread_id:g.thread}),result.slice(0,3900));
  }
 }
-async function labAction(env,msg,user,action){
+async function labAction(env,msg,user,action,edit=false){
  const chat=String(msg.chat.id),uid=String(user.id);
  if(action==="menu"||action==="games"){await labRepairWebhook(env).catch(e=>console.error("Webhook check failed",String(e)));}
- if(action==="menu"||action==="games")return labSend(env,msg,action==="menu"?"🌐 Economy Lab\nRead. Play. Learn.":"🎮 Economy Lab • Games\nChoose a game to play.",(action==="menu"?LAB_MENU:LAB_GAMES).map(([label,key])=>[label,"lab:m:"+key]));
+ if(action==="menu"||action==="games")return labView(env,msg,action==="menu"?"🌐 Economy Lab\nRead. Play. Learn.":"🎮 Economy Lab • Games\nChoose a game to play.",(action==="menu"?LAB_MENU:LAB_GAMES).map(([label,key])=>[label,"lab:m:"+key]),edit);
  if(["quiz","beauty","public","prison","country","auction","commons","ultimatum","trust","forecast"].includes(action)){const dest=labGameDestination(msg);if(dest.message_thread_id!==msg.message_thread_id)await labSend(env,msg,"🎮 Opening the game in the dedicated Games topic: https://t.me/c/4291242337/4889").catch(()=>{});return labOpen(env,dest,user,action);}
- if(action==="news")return labSend(env,msg,NEWS_TITLE,newsButtons());
- if(action.startsWith("news_"))return labNews(env,msg,action.slice(5));
- if(action==="snapshot")return labSnapshot(env,msg);
+ if(action==="news")return labView(env,msg,NEWS_TITLE,newsButtons(),edit);
+ if(action.startsWith("news_"))return labNews(env,msg,action.slice(5),edit);
+ if(action==="snapshot")return labSnapshot(env,msg,edit);
  if(action==="market")return labMarket(env,labGameDestination(msg),user);
- if(action==="daily")return labSend(env,msg,"Daily challenges: an admin can enable automatic posts in this topic with /dailyon and disable them with /dailyoff.");
+ if(action==="daily")return labView(env,msg,"Daily challenges: an admin can enable automatic posts with /dailyon and disable them with /dailyoff. Games are posted in the dedicated Games topic.",LAB_HOME,edit);
  if(action==="wallet"||action==="profile"){
  await labPlayer(env,chat,user);
  const p=await labFirst(env,"SELECT * FROM players WHERE chat=? AND uid=?",chat,uid);
  const a=await labFirst(env,"SELECT COALESCE(SUM(points),0) AS xp,COUNT(*) AS rounds FROM awards WHERE chat=? AND uid=?",chat,uid);
- return labSend(env,msg,"👤 "+p.name+"\nXP: "+a.xp+" | Scored rounds: "+a.rounds+"\nVirtual cash: $"+p.cash+"\nNo real money.");
+ return labView(env,msg,"👤 "+p.name+"\nXP: "+a.xp+" | Scored rounds: "+a.rounds+"\nVirtual cash: $"+p.cash+"\nNo real money.",LAB_HOME,edit);
  }
  if(action==="rank"){
  const rows=await labAll(env,"SELECT p.name,SUM(a.points) AS xp FROM awards a JOIN players p ON p.chat=a.chat AND p.uid=a.uid WHERE a.chat=? AND a.created>=? GROUP BY a.uid ORDER BY xp DESC,a.uid LIMIT 10",chat,labNow()-7*86400);
- return labSend(env,msg,"🏆 Last 7 days\n"+(rows.map((r,i)=>(i+1)+". "+r.name+" — "+r.xp+" XP").join("\n")||"No scores yet."));
+ return labView(env,msg,"🏆 Last 7 days\n"+(rows.map((r,i)=>(i+1)+". "+r.name+" — "+r.xp+" XP").join("\n")||"No scores yet."),LAB_HOME,edit);
  }
 }
 async function labHandle(update,env){
@@ -175,11 +191,8 @@ async function labHandle(update,env){
  if(parts[1]==="v"){await labVote(env,cb,parts[2],Number(parts[3]));return true;}
  if(parts[1]==="m"){
  await labApi(env,"answerCallbackQuery",{callback_query_id:cb.id}).catch(e=>console.error("Callback acknowledgement failed",String(e)));
- try{if(["menu","games","news"].includes(parts[2])){
- const main=parts[2]==="menu",isNews=parts[2]==="news",text=isNews?NEWS_TITLE:main?"🌐 Economy Lab\nRead. Play. Learn.":"🎮 Economy Lab • Games\nChoose a game to play.",entries=isNews?newsButtons():(main?LAB_MENU:LAB_GAMES).map(([label,key])=>[label,"lab:m:"+key]);
- try{await labApi(env,"editMessageText",{chat_id:cb.message.chat.id,message_id:cb.message.message_id,text,reply_markup:labButtons(entries)});}catch(e){if(!String(e).includes("message is not modified"))await labSend(env,cb.message,text,entries);}
- }else await labAction(env,cb.message,cb.from,parts[2]);
- }catch(e){console.error("Lab menu action failed",String(e));await labSend(env,cb.message,"⚠️ This action failed. Please try /menu again.").catch(()=>{});}return true;}
+ try{await labAction(env,cb.message,cb.from,parts[2],true);}
+ catch(e){console.error("Lab menu action failed",String(e));await labPanel(env,cb.message,"⚠️ This action failed. Please try again.",parts[2].startsWith("news_")?[["🔄 Retry","lab:m:"+parts[2]],["⬅️ News categories","lab:m:news"],...LAB_HOME]:[["🔄 Retry","lab:m:"+parts[2]],...LAB_HOME]).catch(()=>{});}return true;}
  return false;
  }
  const m=update.message;if(!m?.text||m.from?.is_bot||!m.from)return false;
@@ -276,14 +289,16 @@ async function snapYields(){
  return ["Daily par yields • "+last.date,...["2-Year","5-Year","10-Year","30-Year"].map((x,i)=>"🔹 "+x+": "+last.vals[i].toFixed(2)+"% ("+snapChange((last.vals[i]-prev.vals[i])*100,0)+" bps)")];
  }catch(e){console.warn("Snapshot Treasury unavailable",String(e));return ["Treasury yields unavailable"];}
 }
-async function labSnapshot(env,msg){
+async function labSnapshot(env,msg,edit=false){
+ const buttons=[["🔄 Refresh","lab:m:snapshot"],...LAB_HOME];
  const key=new Request("https://economy-lab.invalid/cache/market-snapshot-v1");
  let cached;try{cached=await caches.default.match(key);}catch{}
- if(cached)return labSend(env,msg,await cached.text());
+ if(cached)return labView(env,msg,await cached.text(),buttons,edit);
+ const panel=await labLoading(env,msg,"📊 Fetching Market Snapshot…",edit);
  const [quotes,yields]=await Promise.all([Promise.all(SNAP_ASSETS.map(snapQuote)),snapYields()]);
  const text=["📊 Market Snapshot","","📊 Key Market Prices",...quotes.slice(0,8),"","🇺🇸 US Treasury Yields",...yields,"","💱 Currency Pairs",...quotes.slice(8),"","Yahoo Finance • US Treasury","Latest available daily observations; prices may be delayed or reflect an unfinished trading session."].join("\n");
  if(quotes.some(x=>!x.endsWith("unavailable"))||yields.length>1){try{await caches.default.put(key,new Response(text,{headers:{"Cache-Control":"public, max-age=60"}}));}catch{}}
- return labSend(env,msg,text);
+ return labPanel(env,panel,text,buttons);
 }
 
 const NEWS_FEEDS=["https://feeds.marketwatch.com/marketwatch/topstories/","https://www.coindesk.com/arc/outboundfeeds/rss/","https://www.investing.com/rss/news.rss","https://www.investing.com/rss/news_25.rss","https://feeds.reuters.com/reuters/businessNews","https://feeds.reuters.com/reuters/globalmarketsNews","https://finance.yahoo.com/news/rssindex","https://feeds.finance.yahoo.com/rss/2.0/headline","https://www.ft.com/world?format=rss","https://www.ft.com/markets?format=rss","https://www.ft.com/global-economy?format=rss","https://news.google.com/rss/search?q=site:bloomberg.com+markets","https://news.google.com/rss/search?q=site:bloomberg.com+economy","https://wsj.com/xml/rss/3_7014.xml","https://wsj.com/xml/rss/3_7031.xml","https://news.google.com/rss/search?q=site:wsj.com+markets","https://news.google.com/rss/search?q=site:morningstar.com+stocks","https://news.google.com/rss/search?q=site:morningstar.com+fund","https://news.google.com/rss/search?q=site:barrons.com+markets","https://news.google.com/rss/search?q=site:economist.com+economy","https://www.forexfactory.com/news-feed"];
@@ -330,10 +345,10 @@ async function newsCollect(){
  if(items.length)try{await caches.default.put(key,new Response(JSON.stringify(items),{headers:{"Content-Type":"application/json","Cache-Control":"public, max-age=300"}}));}catch{}
  return items;
 }
-async function labNews(env,msg,category){
+async function labNews(env,msg,category,edit=false){
  const config=NEWS_CATS[category];if(!config)return;
  const [label,pattern]=config;
- const waiting=await labSend(env,msg,"🔎 Fetching "+label+" news…");
+ const waiting=await labLoading(env,msg,"🔎 Fetching "+label+" news…",edit);
  const all=await newsCollect(),now=Date.now();
  const matched=all.filter(x=>pattern.test(x.title+" "+x.summary)).filter(x=>category!=="geo"||/\b(econom\w*|trade|tariff|sanction|oil|energy|market|export|import|shipping|supply|price|invest)\b/i.test(x.title+" "+x.summary));
  const fresh=matched.filter(x=>now-x.time<=24*3600000);
@@ -345,6 +360,5 @@ async function labNews(env,msg,category){
  text+="\n"+(i+1)+". "+x.title.slice(0,240)+"\n"+x.source+" • "+stamp+"\n"+(x.google?"Google News link: ":"")+x.link+"\n";
  }
  const entries=[["🔄 Refresh","lab:m:news_"+category],["⬅️ News categories","lab:m:news"],["🏠 Main menu","lab:m:menu"]];
- const payload={chat_id:msg.chat.id,message_id:waiting.message_id,text:text.slice(0,3900),reply_markup:labButtons(entries),link_preview_options:{is_disabled:true}};
- try{await labApi(env,"editMessageText",payload);}catch(e){await labSend(env,msg,text.slice(0,3900),entries);}
+ return labPanel(env,waiting,text.slice(0,3900),entries);
 }
