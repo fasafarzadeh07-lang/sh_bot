@@ -238,7 +238,7 @@ async function labTick(env){
  await labClose(env);
  const now=new Date();if(now.getUTCHours()!==12)return;
  const day=now.toISOString().slice(0,10),settings=await labAll(env,"SELECT * FROM settings WHERE enabled=1");
- const kinds=["beauty","public","prison","auction","commons","ultimatum","trust","country"],kind=kinds[Math.floor(Date.now()/86400000)%kinds.length];
+ const kinds=["auction","commons","ultimatum","trust","country","beauty","public","prison"];const offset=Math.floor((Date.parse(day+"T00:00:00Z")-Date.parse("2026-12-13T00:00:00Z"))/86400000);const kind=kinds[((offset%kinds.length)+kinds.length)%kinds.length];
  for(const x of settings){const r=await labRun(env,"INSERT OR IGNORE INTO lab_daily(chat,day) VALUES(?,?)",x.chat,day);if(r.meta.changes)try{await labOpen(env,{chat:{id:x.chat},message_thread_id:x.thread},{id:0},kind);}catch(e){console.error("Daily challenge failed",String(e));}}
 }
 
