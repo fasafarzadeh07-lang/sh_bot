@@ -11,7 +11,7 @@ const LAB_QUIZZES = [
  ["A Pareto improvement makes:",["Everyone strictly better off","Someone better off without making anyone worse off","Total income equal"],1,"At least one person gains and nobody loses."],
  ["In a competitive market, a tax burden falls more heavily on:",["The less elastic side","The more elastic side","Always sellers"],0,"The less responsive side bears more of the economic incidence."]
 ];
-const LAB_MENU = [["🎮 Games","games"],["📊 Market Snapshot","snapshot"],["📰 News","news"],["📈 Virtual market","market"],["💰 My wallet","wallet"],["👤 My profile","profile"],["🏆 Leaderboard","rank"],["📅 Daily challenges","daily"]];
+const LAB_MENU = [["🎮 Games","games"],["📊 Market Snapshot","snapshot"],["📰 News","news"],["📈 Virtual market","market"],["💰 My wallet","wallet"],["👤 My profile","profile"],["🏆 Leaderboard","rank"],["📅 Weekly challenges","daily"]];
 const LAB_GAMES = [["🧠 Quick quiz","quiz"],["🧪 Beauty contest","beauty"],["🤝 Public goods","public"],["⚔️ Prisoner's dilemma","prison"],["🔨 Auction","auction"],["🐟 Common resources","commons"],["⚖️ Ultimatum","ultimatum"],["🤝 Trust game","trust"],["🏛️ Run a country","country"],["🔮 Forecast challenge","forecast"],["⬅️ Back to main menu","menu"]];
 const labNow=()=>Math.floor(Date.now()/1000);
 const labId=()=>crypto.randomUUID().replace(/-/g,"").slice(0,20);
@@ -49,17 +49,17 @@ const LAB_GAME_CHAT="-1004291242337", LAB_GAME_THREAD=4889;
 function labGameDestination(msg){
  return String(msg.chat.id)===LAB_GAME_CHAT?{...msg,message_thread_id:LAB_GAME_THREAD}:msg;
 }
-async function labOpen(env,msg,user,kind){
+async function labOpen(env,msg,user,kind,scheduledClose=null){
  msg=labGameDestination(msg);
  const chat=String(msg.chat.id), thread=msg.message_thread_id??null;
  const existing=await labFirst(env,"SELECT * FROM games WHERE chat=? AND thread IS ? AND kind=? AND closed=0 AND closes>? ORDER BY closes LIMIT 1",chat,thread,kind,labNow());
- if(existing&&kind!=="quiz")return labSend(env,msg,"A round is already running.\n"+existing.question,JSON.parse(existing.options).labels.map((v,i)=>[v,"lab:v:"+existing.id+":"+i]));
+ if(existing&&kind!=="quiz"&&scheduledClose===null)return labSend(env,msg,"A round is already running.\n"+existing.question,JSON.parse(existing.options).labels.map((v,i)=>[v,"lab:v:"+existing.id+":"+i]));
  let question, labels, correct=null, explanation="", duration=86400;
  const revised=await labGameV3(env,chat,kind);
  if(revised){
-  const id=labId(),duration=86400;
-  await labRun(env,"INSERT INTO games(id,chat,thread,kind,question,options,answer,closes) VALUES(?,?,?,?,?,?,?,?)",id,chat,thread,kind,revised.question,JSON.stringify(revised),null,labNow()+duration);
-  const post=await labSend(env,msg,revised.question+"\n⏳ 24 hours • One hidden choice per player",revised.labels.map((v,i)=>[v,"lab:v:"+id+":"+i]));
+  const id=labId(),closes=scheduledClose??(labNow()+duration);
+  await labRun(env,"INSERT INTO games(id,chat,thread,kind,question,options,answer,closes) VALUES(?,?,?,?,?,?,?,?)",id,chat,thread,kind,revised.question,JSON.stringify(revised),null,closes);
+  const post=await labSend(env,msg,revised.question+"\n⏳ "+(scheduledClose===null?"24 hours":"6 days • Until Friday 15:30 Iran time")+" • One hidden choice per player",revised.labels.map((v,i)=>[v,"lab:v:"+id+":"+i]));
   await labExplainFA(env,msg,post,revised.fa);
   return;
  }
@@ -94,8 +94,8 @@ async function labOpen(env,msg,user,kind){
  labels=["Raise rates","Increase public spending","Cut taxes","Hold policy"];
  }else return;
  const id=labId();
- await labRun(env,"INSERT INTO games(id,chat,thread,kind,question,options,answer,closes) VALUES(?,?,?,?,?,?,?,?)",id,chat,thread,kind,question,JSON.stringify({labels,explanation}),correct,labNow()+duration);
- const post=await labSend(env,msg,question+"\n⏳ "+(duration===600?"10 minutes":"24 hours"),labels.map((v,i)=>[v,"lab:v:"+id+":"+i]));
+ await labRun(env,"INSERT INTO games(id,chat,thread,kind,question,options,answer,closes) VALUES(?,?,?,?,?,?,?,?)",id,chat,thread,kind,question,JSON.stringify({labels,explanation}),correct,scheduledClose??(labNow()+duration));
+ const post=await labSend(env,msg,question+"\n⏳ "+(scheduledClose!==null?"6 days • Until Friday 15:30 Iran time":duration===600?"10 minutes":"24 hours"),labels.map((v,i)=>[v,"lab:v:"+id+":"+i]));
  await labExplainFA(env,msg,post,labLegacyFA(kind));
 }
 async function labAward(env,g,uid,points){
@@ -186,7 +186,7 @@ async function labAction(env,msg,user,action,edit=false){
  if(action.startsWith("news_"))return labNews(env,msg,action.slice(5),edit);
  if(action==="snapshot")return labSnapshot(env,msg,edit);
  if(action==="market")return labMarket(env,labGameDestination(msg),user);
- if(action==="daily")return labView(env,msg,"Scheduled challenges alternate: one day a new game, the next day its results (24-hour rounds). An admin can enable with /dailyon or disable with /dailyoff. Games are posted in the dedicated Games topic.",LAB_HOME,edit);
+ if(action==="daily")return labView(env,msg,"Weekly challenges: a new game every Saturday at approximately 15:30 Iran time; voting closes and results appear Friday at approximately 15:30 Iran time. An admin can enable with /dailyon or disable with /dailyoff. Games are posted in the dedicated Games topic.",LAB_HOME,edit);
  if(action==="wallet"||action==="profile"){
  await labPlayer(env,chat,user);
  const p=await labFirst(env,"SELECT * FROM players WHERE chat=? AND uid=?",chat,uid);
@@ -213,7 +213,7 @@ async function labHandle(update,env){
  }
  const m=update.message;if(!m?.text||m.from?.is_bot||!m.from)return false;
  const daily=m.text.trim().match(/^\/(dailyon|dailyoff)(?:@[\w_]+)?$/i);
- if(daily){const member=await labApi(env,"getChatMember",{chat_id:m.chat.id,user_id:m.from.id});if(!["administrator","creator"].includes(member.status)){await labSend(env,m,"Only group admins can change the schedule.");return true;}await labRun(env,"INSERT INTO settings(chat,thread,enabled) VALUES(?,?,?) ON CONFLICT(chat) DO UPDATE SET thread=excluded.thread,enabled=excluded.enabled",String(m.chat.id),labGameDestination(m).message_thread_id??null,daily[1].toLowerCase()==="dailyon"?1:0);await labSend(env,m,"Daily challenge setting saved. New games every other day at approximately 12:00 UTC; results the following day.");return true;}
+ if(daily){const member=await labApi(env,"getChatMember",{chat_id:m.chat.id,user_id:m.from.id});if(!["administrator","creator"].includes(member.status)){await labSend(env,m,"Only group admins can change the schedule.");return true;}await labRun(env,"INSERT INTO settings(chat,thread,enabled) VALUES(?,?,?) ON CONFLICT(chat) DO UPDATE SET thread=excluded.thread,enabled=excluded.enabled",String(m.chat.id),labGameDestination(m).message_thread_id??null,daily[1].toLowerCase()==="dailyon"?1:0);await labSend(env,m,"Weekly challenge setting saved. New games on Saturdays at approximately 15:30 Iran time; results on Fridays at approximately 15:30 Iran time.");return true;}
  const match=m.text.trim().match(/^\/(menu|econ|game|games|quiz|experiment|country|wallet|leaderboard|profile|news|snapshot|market|auction|commons|trust|ultimatum|forecast|daily)(?:@[\w_]+)?$/i);
  if(!match)return false;
  const map={econ:"menu",game:"games",experiment:"beauty",leaderboard:"rank"};
@@ -236,10 +236,10 @@ async function labTrade(env,cb,side,asset){
 async function labTick(env){
  await labRepairWebhook(env).catch(e=>console.error('Webhook check failed',String(e)));
  await labClose(env);
- const now=new Date();if(now.getUTCHours()!==12)return;
+ const now=new Date();if(now.getUTCDay()!==6||now.getUTCHours()!==12)return;
  const day=now.toISOString().slice(0,10),settings=await labAll(env,"SELECT * FROM settings WHERE enabled=1");
- const kinds=["auction","commons","ultimatum","trust","country","beauty","public","prison"];const offset=Math.floor((Date.parse(day+"T00:00:00Z")-Date.parse("2026-12-13T00:00:00Z"))/86400000);if(offset<0||offset%2!==0)return;const index=Math.floor(offset/2);const kind=kinds[index%kinds.length];
- for(const x of settings){const r=await labRun(env,"INSERT OR IGNORE INTO lab_daily(chat,day) VALUES(?,?)",x.chat,day);if(r.meta.changes)try{await labOpen(env,{chat:{id:x.chat},message_thread_id:x.thread},{id:0},kind);}catch(e){console.error("Daily challenge failed",String(e));}}
+ const kinds=["auction","commons","ultimatum","trust","country","beauty","public","prison"];const offset=Math.floor((Date.parse(day+"T00:00:00Z")-Date.parse("2026-12-19T00:00:00Z"))/86400000);if(offset<0||offset%7!==0)return;const index=2+Math.floor(offset/7);const kind=kinds[index%kinds.length];const closes=Date.parse(day+"T12:00:00Z")/1000+6*86400;
+ for(const x of settings){const r=await labRun(env,"INSERT OR IGNORE INTO lab_daily(chat,day) VALUES(?,?)",x.chat,day);if(r.meta.changes)try{await labOpen(env,{chat:{id:x.chat},message_thread_id:x.thread},{id:0},kind,closes);}catch(e){console.error("Weekly challenge failed",String(e));}}
 }
 
 async function labRepairWebhook(env){
