@@ -57,10 +57,11 @@
     "constant-elasticity demand",
     "unit-elastic demand",
     "marginal revenue",
-    "revenue-maximizing tax rate"
+    "revenue-maximizing tax rate",
+    "tax incidence"
   ],
-  "last_sent_date": "2026-12-19",
-  "last_sent_term": "Revenue-Maximizing Tax Rate",
-  "last_message_id": 354,
+  "last_sent_date": "2026-12-20",
+  "last_sent_term": "Tax Incidence",
+  "last_message_id": 355,
   "completed_cycles": 0
 }
