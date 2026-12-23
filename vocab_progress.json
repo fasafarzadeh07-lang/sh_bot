@@ -60,10 +60,11 @@
     "revenue-maximizing tax rate",
     "tax incidence",
     "tax wedge",
-    "specific tax"
+    "specific tax",
+    "ad valorem tax"
   ],
-  "last_sent_date": "2026-12-22",
-  "last_sent_term": "Specific Tax",
-  "last_message_id": 357,
+  "last_sent_date": "2026-12-23",
+  "last_sent_term": "Ad Valorem Tax",
+  "last_message_id": 358,
   "completed_cycles": 0
 }
