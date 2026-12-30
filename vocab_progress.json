@@ -67,10 +67,11 @@
     "treatment effect",
     "identification",
     "observational data",
-    "first-price sealed-bid auction"
+    "first-price sealed-bid auction",
+    "second-price auction"
   ],
-  "last_sent_date": "2026-12-29",
-  "last_sent_term": "First-Price Sealed-Bid Auction",
-  "last_message_id": 364,
+  "last_sent_date": "2026-12-30",
+  "last_sent_term": "Second-Price Auction",
+  "last_message_id": 365,
   "completed_cycles": 0
 }
