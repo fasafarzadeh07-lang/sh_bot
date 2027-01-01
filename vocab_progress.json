@@ -69,10 +69,11 @@
     "observational data",
     "first-price sealed-bid auction",
     "second-price auction",
-    "winner's curse"
+    "winner's curse",
+    "mechanism design"
   ],
-  "last_sent_date": "2026-12-31",
-  "last_sent_term": "Winner's Curse",
-  "last_message_id": 366,
+  "last_sent_date": "2027-01-01",
+  "last_sent_term": "Mechanism Design",
+  "last_message_id": 367,
   "completed_cycles": 0
 }
