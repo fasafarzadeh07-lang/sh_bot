@@ -70,10 +70,11 @@
     "first-price sealed-bid auction",
     "second-price auction",
     "winner's curse",
-    "mechanism design"
+    "mechanism design",
+    "revenue equivalence"
   ],
-  "last_sent_date": "2027-01-01",
-  "last_sent_term": "Mechanism Design",
-  "last_message_id": 367,
+  "last_sent_date": "2027-01-02",
+  "last_sent_term": "Revenue Equivalence",
+  "last_message_id": 368,
   "completed_cycles": 0
 }
